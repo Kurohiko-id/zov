@@ -1,5 +1,6 @@
 //! Update dari rilis GitHub `Kurohiko-id/zov`. Cek rilis terbaru,
-//! unduh installer, cocokkan SHA-256 dari metadata rilis, lalu jalankan diam-diam. Hanya build
+//! unduh installer dan tanda tangannya, cocokkan SHA-256 dari metadata rilis dan verifikasi tanda
+//! tangan Ed25519 dengan kunci publik tertanam, lalu jalankan diam-diam. Hanya build
 //! terpasang yang pernah mengunduh dan menjalankan installer. Semua jaringan di thread latar.
 //! Data dari GitHub tidak tepercaya: parse ketat, semua URL dicek prefiksnya. Log hanya memuat
 //! tag dan pesan gagal singkat, tidak pernah isi balasan.
@@ -7,9 +8,27 @@
 use crate::http::{self, Req};
 use crate::i18n::{fill, t, Key, Lang};
 use crate::stats::InstallMode;
+use ed25519_dalek::{Signature, VerifyingKey};
 use serde_json::Value;
 use sha2::{Digest, Sha256};
 use std::time::Duration;
+
+/// Kunci publik Ed25519 penanda tangan rilis. Kunci rahasianya hanya di PC pengembang
+/// (`examples/sign.rs`). Hash dari GitHub saja tidak cukup: akun GitHub yang dibobol bisa mengganti
+/// installer dan hash-nya sekaligus.
+const PUBLIC_KEY: [u8; 32] = [
+    0x52, 0xa4, 0x66, 0x7c, 0xcb, 0x2a, 0x10, 0x15, 0xc2, 0x3c, 0xef, 0x65, 0x7c, 0x94, 0x45, 0xa8,
+    0xd7, 0xbc, 0x1b, 0xa2, 0x06, 0xc1, 0x38, 0x67, 0x4d, 0x28, 0x7f, 0x07, 0x38, 0xd9, 0xc8, 0x7f,
+];
+/// Awalan pesan yang ditandatangani (supaya tanda tangan tidak bisa dipakai untuk hal lain).
+const SIGN_DOMAIN: &[u8] = b"zov-update-v2\0";
+/// Host tujuan redirect unduhan rilis GitHub yang diizinkan.
+const REDIRECT_HOSTS: [&str; 2] = [
+    "release-assets.githubusercontent.com",
+    "objects.githubusercontent.com",
+];
+/// Ukuran berkas tanda tangan.
+const SIG_LEN: usize = 64;
 
 const API_HOST: &str = "api.github.com";
 const API_PATH: &str = "/repos/Kurohiko-id/zov/releases/latest";
@@ -31,6 +50,10 @@ pub struct Asset {
     /// SHA-256 huruf kecil, 64 hex.
     pub sha256: String,
     pub size: u64,
+    /// URL `<installer>.sig` (64 byte); sudah dicek seperti `url`.
+    pub sig_url: String,
+    /// Versi rilis (tag tanpa `v`); ikut ditandatangani.
+    pub version: String,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -116,7 +139,59 @@ fn parse_asset(a: &Value) -> Option<Asset> {
         url: url.into(),
         sha256: hex.to_ascii_lowercase(),
         size,
+        sig_url: String::new(),
+        version: String::new(),
     })
+}
+
+/// URL aset tanda tangan untuk installer bernama `exe`: nama `<exe>.sig`, URL sah, ukuran 64.
+fn sig_url(assets: &[Value], exe: &str) -> Option<String> {
+    let want = format!("{exe}.sig");
+    assets.iter().find_map(|a| {
+        let name = a.get("name")?.as_str()?;
+        let url = a.get("browser_download_url")?.as_str()?;
+        let size = a.get("size")?.as_u64()?;
+        (name == want
+            && url_ok(url, DOWNLOAD_PREFIX)
+            && url.ends_with(&format!("/{want}"))
+            && size == SIG_LEN as u64)
+            .then(|| url.to_string())
+    })
+}
+
+/// Pesan yang ditandatangani untuk installer `data` versi `version` (tanpa `v`): awalan domain,
+/// versi, nol, SHA-256. Versi ikut supaya installer lama yang sah tidak bisa disajikan sebagai
+/// rilis yang lebih baru (downgrade).
+pub fn signed_message(version: &str, data: &[u8]) -> Vec<u8> {
+    let mut m = SIGN_DOMAIN.to_vec();
+    m.extend_from_slice(version.as_bytes());
+    m.push(0);
+    m.extend_from_slice(&Sha256::digest(data));
+    m
+}
+
+/// Tanda tangan `sig` atas `data` versi `version` sah untuk kunci publik `key`.
+fn verify_with(key: &[u8; 32], version: &str, data: &[u8], sig: &[u8]) -> bool {
+    let (Ok(key), Ok(sig)) = (VerifyingKey::from_bytes(key), Signature::from_slice(sig)) else {
+        return false;
+    };
+    key.verify_strict(&signed_message(version, data), &sig)
+        .is_ok()
+}
+
+/// Tanda tangan rilis sah (kunci publik tertanam).
+pub fn verify(version: &str, data: &[u8], sig: &[u8]) -> bool {
+    verify_with(&PUBLIC_KEY, version, data, sig)
+}
+
+/// `https://<host>/<path>` dengan host di `REDIRECT_HOSTS` (persis, tanpa port/userinfo) dan path
+/// tanpa spasi atau karakter kontrol. Hasil (host, path).
+fn redirect_target(url: &str) -> Option<(&'static str, &str)> {
+    let rest = url.strip_prefix("https://")?;
+    let slash = rest.find('/')?;
+    let (host, path) = rest.split_at(slash);
+    let host = REDIRECT_HOSTS.iter().find(|h| **h == host)?;
+    (path.len() <= 2048 && path.bytes().all(|b| b.is_ascii_graphic())).then_some((host, path))
 }
 
 /// Parse balasan `releases/latest`. Field wajib hilang atau salah tipe, atau html_url asing = `None`.
@@ -127,10 +202,16 @@ pub fn parse_release(body: &[u8]) -> Option<Release> {
     if !tag_ok(tag) || !url_ok(html_url, RELEASE_PREFIX) {
         return None;
     }
-    let asset = v
-        .get("assets")
-        .and_then(Value::as_array)
-        .and_then(|a| a.iter().find_map(parse_asset));
+    // Installer hanya dipakai kalau tanda tangannya ikut dirilis.
+    let asset = v.get("assets").and_then(Value::as_array).and_then(|all| {
+        all.iter().find_map(|a| {
+            let mut asset = parse_asset(a)?;
+            let name = a.get("name")?.as_str()?;
+            asset.sig_url = sig_url(all, name)?;
+            asset.version = tag.trim_start_matches(['v', 'V']).to_string();
+            Some(asset)
+        })
+    });
     Some(Release {
         tag: tag.into(),
         html_url: html_url.into(),
@@ -172,62 +253,85 @@ pub fn check() -> Result<Release, &'static str> {
         timeout_ms: API_TIMEOUT_MS,
         max: API_MAX,
         truncate: false,
-        follow: false,
     };
     let fail = |m: &'static str| {
         eprintln!("cek update gagal: {m}");
         m
     };
-    let (code, body) = http::request(&r, &mut |_, _| {}).ok_or_else(|| fail("tidak terhubung"))?;
-    if code != 200 {
+    let resp = http::request(&r, &mut |_, _| {}).ok_or_else(|| fail("tidak terhubung"))?;
+    if resp.code != 200 {
         return Err(fail("kode status bukan 200"));
     }
-    let rel = parse_release(&body).ok_or_else(|| fail("balasan tidak sesuai"))?;
+    let rel = parse_release(&resp.body).ok_or_else(|| fail("balasan tidak sesuai"))?;
     eprintln!("cek update: rilis terbaru {}", rel.tag);
     Ok(rel)
 }
 
-/// Unduh installer dan cocokkan SHA-256; hasilnya byte yang sudah terverifikasi. Tidak ada yang
-/// ditulis ke disk kalau beda. `progress` = (byte diterima, ukuran total kalau diketahui).
+/// GET satu aset rilis: mulai di `url` (sudah lolos cek `DOWNLOAD_PREFIX`), ikuti paling banyak 3
+/// redirect hanya ke host di `REDIRECT_HOSTS`. Hasil isi balasan 200.
+fn get_asset(
+    url: &str,
+    max: usize,
+    progress: &mut dyn FnMut(u64, Option<u64>),
+) -> Result<Vec<u8>, &'static str> {
+    let first = url
+        .strip_prefix("https://github.com")
+        .filter(|_| url_ok(url, DOWNLOAD_PREFIX))
+        .ok_or("url tidak sah")?;
+    let mut target: (&str, String) = (DOWNLOAD_HOST, first.to_string());
+    for _ in 0..4 {
+        let r = Req {
+            verb: "GET",
+            host: target.0,
+            path: &target.1,
+            headers: "User-Agent: Zov\r\n",
+            body: &[],
+            timeout_ms: DOWNLOAD_TIMEOUT_MS,
+            max,
+            truncate: false,
+        };
+        let resp = http::request(&r, progress).ok_or("tidak terhubung")?;
+        match resp.code {
+            200 => return Ok(resp.body),
+            301 | 302 | 303 | 307 | 308 => {
+                let loc = resp.location.ok_or("redirect tanpa tujuan")?;
+                let (host, path) = redirect_target(&loc).ok_or("redirect ke host asing")?;
+                target = (host, path.to_string());
+            }
+            _ => return Err("kode status bukan 200"),
+        }
+    }
+    Err("terlalu banyak redirect")
+}
+
+/// Unduh tanda tangan dan installer, cocokkan SHA-256 dan tanda tangan; hasilnya byte yang sudah
+/// terverifikasi. Tidak ada yang ditulis ke disk kalau beda. `progress` = (byte diterima, ukuran
+/// total kalau diketahui) untuk installer.
 pub fn download(
     asset: &Asset,
     progress: &mut dyn FnMut(u64, Option<u64>),
 ) -> Result<Vec<u8>, &'static str> {
-    let path = asset
-        .url
-        .strip_prefix("https://github.com")
-        .filter(|_| url_ok(&asset.url, DOWNLOAD_PREFIX))
-        .ok_or("url tidak sah")?;
-    let r = Req {
-        verb: "GET",
-        host: DOWNLOAD_HOST,
-        path,
-        headers: "User-Agent: Zov\r\n",
-        body: &[],
-        timeout_ms: DOWNLOAD_TIMEOUT_MS,
-        max: MAX_SIZE as usize,
-        truncate: false,
-        follow: true,
-    };
     let fail = |m: &'static str| {
         eprintln!("unduh update gagal: {m}");
         m
     };
-    let (code, data) = http::request(&r, progress).ok_or_else(|| fail("tidak terhubung"))?;
-    if code != 200 {
-        return Err(fail("kode status bukan 200"));
-    }
+    let sig = get_asset(&asset.sig_url, SIG_LEN, &mut |_, _| {}).map_err(fail)?;
+    let data = get_asset(&asset.url, MAX_SIZE as usize, progress).map_err(fail)?;
     if sha256_hex(&data) != asset.sha256 {
         return Err(fail("checksum tidak cocok"));
+    }
+    if !verify(&asset.version, &data, &sig) {
+        return Err(fail("tanda tangan tidak sah"));
     }
     Ok(data)
 }
 
-/// Tulis installer ke `Zov-Setup-update.exe` lalu jalankan; tidak ditunggu (installer menutup Zov
-/// dan menyalakannya lagi). Proses biasa: di `%TEMP%` (installer minta UAC sendiri). Proses admin
-/// (mode administrator): installer ikut jalan sebagai admin tanpa UAC, jadi berkasnya ditaruh di
-/// folder exe di Program Files yang hanya bisa ditulis admin, supaya tidak bisa ditukar setelah
-/// cek SHA-256.
+/// Tulis installer ke `Zov-Setup-update-<acak>.exe` lalu jalankan; tidak ditunggu (installer
+/// menutup Zov dan menyalakannya lagi). Proses biasa: di `%TEMP%` (installer minta UAC sendiri).
+/// Proses admin (mode administrator): installer ikut jalan sebagai admin tanpa UAC, jadi berkasnya
+/// ditaruh di folder exe di Program Files yang hanya bisa ditulis admin. Di dua tempat, berkas
+/// dibuat baru, lalu dibuka ulang baca-saja dengan menolak tulis dan hapus, di-hash ulang lewat
+/// handle itu, dan dijalankan sambil handle dipegang: tidak bisa ditukar setelah dicek.
 pub fn launch(data: &[u8], mode: InstallMode) -> Result<(), &'static str> {
     let fail = |m: &'static str| {
         eprintln!("pasang update gagal: {m}");
@@ -244,13 +348,67 @@ pub fn launch(data: &[u8], mode: InstallMode) -> Result<(), &'static str> {
     } else {
         std::env::temp_dir()
     };
-    let path = dir.join("Zov-Setup-update.exe");
-    std::fs::write(&path, data).map_err(|_| fail("tidak bisa menulis installer"))?;
-    std::process::Command::new(&path)
+    // Sisa unduhan sebelumnya (nama tetap versi lama dan nama acak): hapus semua.
+    if let Ok(entries) = std::fs::read_dir(&dir) {
+        for e in entries.flatten() {
+            let name = e.file_name();
+            let name = name.to_string_lossy();
+            if name.starts_with("Zov-Setup-update") && name.ends_with(".exe") {
+                let _ = std::fs::remove_file(e.path());
+            }
+        }
+    }
+    let mut rnd = [0u8; 8];
+    getrandom::getrandom(&mut rnd).map_err(|_| fail("RNG sistem"))?;
+    let name: String = rnd.iter().map(|b| format!("{b:02x}")).collect();
+    let path = dir.join(format!("Zov-Setup-update-{name}.exe"));
+    {
+        use std::io::Write;
+        let mut f = std::fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .open(&path)
+            .map_err(|_| fail("tidak bisa menulis installer"))?;
+        f.write_all(data)
+            .and_then(|()| f.sync_all())
+            .map_err(|_| fail("tidak bisa menulis installer"))?;
+    }
+    let held = hold_verified(&path, &sha256_hex(data)).map_err(fail)?;
+    let spawned = std::process::Command::new(&path)
         .args(installer_args(mode))
         .spawn()
         .map(drop)
-        .map_err(|_| fail("installer tidak bisa dijalankan"))
+        .map_err(|_| fail("installer tidak bisa dijalankan"));
+    drop(held);
+    spawned
+}
+
+/// Buka `path` baca-saja, berbagi baca saja (proses lain tidak bisa menulis, me-rename, atau
+/// menghapusnya selama handle hidup), lalu cocokkan SHA-256 isinya lewat handle itu.
+fn hold_verified(path: &std::path::Path, sha256: &str) -> Result<std::fs::File, &'static str> {
+    use std::io::Read;
+    use std::os::windows::fs::OpenOptionsExt;
+    let mut f = std::fs::OpenOptions::new()
+        .read(true)
+        .share_mode(windows_sys::Win32::Storage::FileSystem::FILE_SHARE_READ)
+        .open(path)
+        .map_err(|_| "installer tidak bisa dikunci")?;
+    let mut h = Sha256::new();
+    let mut buf = vec![0u8; 64 * 1024];
+    loop {
+        let n = f
+            .read(&mut buf)
+            .map_err(|_| "installer tidak bisa dibaca")?;
+        if n == 0 {
+            break;
+        }
+        h.update(buf.get(..n).unwrap_or_default());
+    }
+    let got: String = h.finalize().iter().map(|b| format!("{b:02x}")).collect();
+    if got != sha256 {
+        return Err("installer berubah setelah ditulis");
+    }
+    Ok(f)
 }
 
 /// Cek otomatis sekali, 10 detik setelah `zov run` mulai, di thread latar. Ada versi baru = balon
@@ -278,8 +436,23 @@ mod tests {
         "https://github.com/Kurohiko-id/zov/releases/download/v0.2.0/Zov-Setup-0.2.0.exe";
     const HTML: &str = "https://github.com/Kurohiko-id/zov/releases/tag/v0.2.0";
 
+    const SIG_URL: &str =
+        "https://github.com/Kurohiko-id/zov/releases/download/v0.2.0/Zov-Setup-0.2.0.exe.sig";
+
+    fn sig_asset(url: &str, size: &str) -> String {
+        format!(
+            r#"{{"name":"Zov-Setup-0.2.0.exe.sig","browser_download_url":"{url}","size":{size}}}"#
+        )
+    }
+
+    /// Rilis dengan `asset`, ditambah aset tanda tangan sah untuk Zov-Setup-0.2.0.exe.
     fn json(html: &str, asset: &str) -> String {
-        format!(r#"{{"tag_name":"v0.2.0","html_url":"{html}","assets":[{asset}]}}"#)
+        let all = if asset.is_empty() {
+            String::new()
+        } else {
+            format!("{asset},{}", sig_asset(SIG_URL, "64"))
+        };
+        format!(r#"{{"tag_name":"v0.2.0","html_url":"{html}","assets":[{all}]}}"#)
     }
 
     fn asset(name: &str, url: &str, digest: &str, size: &str) -> String {
@@ -334,6 +507,97 @@ mod tests {
         let a = r.asset.expect("aset sah");
         assert_eq!(a.sha256, HASH);
         assert_eq!(a.size, 1000);
+        assert_eq!(a.sig_url, SIG_URL);
+        assert_eq!(a.version, "0.2.0");
+    }
+
+    #[test]
+    fn tanpa_tanda_tangan_sah_installer_tidak_dipakai() {
+        let raw = |sig: &str| {
+            format!(
+                r#"{{"tag_name":"v0.2.0","html_url":"{HTML}","assets":[{}{sig}]}}"#,
+                good_asset()
+            )
+        };
+        // Tanpa .sig sama sekali.
+        assert!(parse(&raw("")).expect("rilis").asset.is_none());
+        // Ukuran salah, repo lain, nama lain.
+        for s in [
+            sig_asset(SIG_URL, "63"),
+            sig_asset(
+                "https://github.com/Other/zov/releases/download/v0.2.0/Zov-Setup-0.2.0.exe.sig",
+                "64",
+            ),
+            r#"{"name":"lain.sig","browser_download_url":"https://github.com/Kurohiko-id/zov/releases/download/v0.2.0/lain.sig","size":64}"#.to_string(),
+        ] {
+            assert!(parse(&raw(&format!(",{s}"))).expect("rilis").asset.is_none(), "{s}");
+        }
+    }
+
+    #[test]
+    fn tanda_tangan_diverifikasi() {
+        use ed25519_dalek::{Signer, SigningKey};
+        let key = SigningKey::from_bytes(&[7u8; 32]);
+        let public = key.verifying_key().to_bytes();
+        let data = b"installer palsu untuk tes".to_vec();
+        let sig = key.sign(&signed_message("0.2.0", &data)).to_bytes();
+        assert!(verify_with(&public, "0.2.0", &data, &sig));
+        // Versi lain (downgrade disajikan sebagai rilis baru), data diubah satu byte, tanda tangan
+        // diubah, panjang salah, kunci lain.
+        assert!(!verify_with(&public, "0.3.0", &data, &sig));
+        let mut bad = data.clone();
+        bad[0] ^= 1;
+        assert!(!verify_with(&public, "0.2.0", &bad, &sig));
+        let mut bad_sig = sig;
+        bad_sig[10] ^= 1;
+        assert!(!verify_with(&public, "0.2.0", &data, &bad_sig));
+        assert!(!verify_with(&public, "0.2.0", &data, &sig[..63]));
+        let other = SigningKey::from_bytes(&[8u8; 32])
+            .verifying_key()
+            .to_bytes();
+        assert!(!verify_with(&other, "0.2.0", &data, &sig));
+        // Tanda tangan atas data mentah (tanpa awalan domain dan versi) tidak diterima.
+        let raw = key.sign(&data).to_bytes();
+        assert!(!verify_with(&public, "0.2.0", &data, &raw));
+    }
+
+    #[test]
+    fn kunci_publik_tertanam_sah() {
+        assert!(VerifyingKey::from_bytes(&PUBLIC_KEY).is_ok());
+        assert_ne!(PUBLIC_KEY, [0u8; 32]);
+    }
+
+    /// Jaringan nyata (dijalankan manual): installer rilis v0.1.0 diunduh lewat redirect GitHub
+    /// yang diikuti sendiri, dan SHA-256-nya cocok dengan digest rilis.
+    #[test]
+    #[ignore]
+    fn unduh_nyata_lewat_redirect() {
+        let url = "https://github.com/Kurohiko-id/zov/releases/download/v0.1.0/Zov-Setup-0.1.0.exe";
+        let data = get_asset(url, MAX_SIZE as usize, &mut |_, _| {}).expect("unduh");
+        assert_eq!(
+            sha256_hex(&data),
+            "911be4351687f8b32af8737927c3aa4f94ff2ccf967c79d2e45ae7e762f59940"
+        );
+    }
+
+    #[test]
+    fn redirect_hanya_ke_host_daftar() {
+        assert_eq!(
+            redirect_target("https://release-assets.githubusercontent.com/a/b?x=1&y=2"),
+            Some(("release-assets.githubusercontent.com", "/a/b?x=1&y=2"))
+        );
+        assert!(redirect_target("https://objects.githubusercontent.com/x").is_some());
+        for bad in [
+            "http://release-assets.githubusercontent.com/a",
+            "https://evil.example/a",
+            "https://release-assets.githubusercontent.com.evil.example/a",
+            "https://user@release-assets.githubusercontent.com/a",
+            "https://release-assets.githubusercontent.com:8443/a",
+            "https://release-assets.githubusercontent.com",
+            "https://release-assets.githubusercontent.com/a b",
+        ] {
+            assert!(redirect_target(bad).is_none(), "{bad}");
+        }
     }
 
     #[test]

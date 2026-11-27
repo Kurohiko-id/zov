@@ -210,14 +210,40 @@ fn err(line: usize, msg: Msg) -> ConfigError {
     ConfigError { line, msg }
 }
 
-/// Nama PC: 1..=32 byte, tanpa spasi di tepi, tanpa karakter kontrol, bukan `semua`.
+/// Nama PC: 1..=32 byte, tanpa spasi di tepi, tanpa karakter kontrol atau karakter format
+/// tak terlihat (pembalik arah teks, lebar nol, BOM), bukan `semua`. Nama datang juga dari
+/// jaringan: karakter tak terlihat bisa dipakai memalsukan tampilan nama PC lain.
 /// Batas: nama dibandingkan tanpa beda huruf besar/kecil ASCII saja.
 pub fn valid_name(s: &str) -> bool {
     !s.is_empty()
         && s.len() <= MAX_NAME
         && s.trim() == s
-        && !s.chars().any(char::is_control)
+        && !s.chars().any(|c| c.is_control() || invisible(c))
         && !s.eq_ignore_ascii_case(ALL)
+}
+
+/// Karakter format Unicode yang tidak terlihat atau membalik arah teks.
+fn invisible(c: char) -> bool {
+    matches!(
+        c,
+        '\u{00AD}'
+            | '\u{034F}'
+            | '\u{061C}'
+            | '\u{115F}'
+            | '\u{1160}'
+            | '\u{17B4}'
+            | '\u{17B5}'
+            | '\u{180E}'
+            | '\u{200B}'..='\u{200F}'
+            | '\u{2028}'..='\u{202E}'
+            | '\u{2060}'..='\u{2064}'
+            | '\u{2066}'..='\u{2069}'
+            | '\u{3164}'
+            | '\u{FEFF}'
+            | '\u{FFA0}'
+            | '\u{FFF9}'..='\u{FFFB}'
+            | '\u{E0000}'..='\u{E007F}'
+    )
 }
 
 /// `ip` atau `ip:port`, IPv4 saja (soket Zov IPv4). Port tanpa tulisan = `None`.
@@ -575,11 +601,15 @@ pub fn read_text(path: &Path) -> Result<Option<String>, Box<dyn Error>> {
 /// Tulis atomik: berkas sementara di folder yang sama, lalu rename (Windows: mengganti yang lama).
 pub fn write_atomic(path: &Path, text: &str) -> std::io::Result<()> {
     use std::io::Write;
-    if let Some(dir) = path.parent() {
-        std::fs::create_dir_all(dir)?;
-    }
+    let dir = path
+        .parent()
+        .ok_or_else(|| std::io::Error::other("path config tanpa folder"))?;
+    crate::safefs::ensure_dir(dir)?;
+    // Bisa dipanggil proses admin (Settings atau inti mode admin): folder dikunci selama menulis
+    // dan link ditolak, berkas sementara dibuat baru tanpa mengikuti link (safefs).
+    let _locks = crate::safefs::guard(dir)?;
     let tmp = path.with_extension("conf.tmp");
-    let mut f = std::fs::File::create(&tmp)?;
+    let mut f = crate::safefs::create_fresh(&tmp)?;
     let r = f
         .write_all(text.as_bytes())
         .and_then(|()| f.sync_all())
@@ -901,6 +931,28 @@ obs.kata_sandi = b",
             bad("guard.notif = ya\nguard.notif = tidak"),
             at(2, Msg::CfgDup)
         );
+    }
+
+    #[test]
+    fn nama_tanpa_karakter_tak_terlihat() {
+        assert!(valid_name("PC-Kasir"));
+        assert!(valid_name("Ruang Tamu"));
+        assert!(valid_name("Kamar Ádi"));
+        for bad in [
+            "Kasir\u{200B}",
+            "\u{202E}risaK",
+            "Ka\u{200D}sir",
+            "Kasir\u{FEFF}",
+            "Ka\u{00AD}sir",
+            "Ka\u{2066}sir",
+            "Ka\u{2028}sir",
+            "\u{3164}",
+            "Kasir\u{E0041}",
+        ] {
+            assert!(!valid_name(bad), "{bad:?}");
+        }
+        // Emoji dengan pemilih variasi tetap boleh.
+        assert!(valid_name("Kasir \u{2764}\u{FE0F}"));
     }
 
     #[test]

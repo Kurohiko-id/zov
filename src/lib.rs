@@ -9,6 +9,7 @@ pub mod packet;
 pub mod pause;
 pub mod policy;
 pub mod probe;
+pub mod safefs;
 pub mod settings;
 pub mod stats;
 pub mod ui;

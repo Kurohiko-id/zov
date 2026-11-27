@@ -410,10 +410,26 @@ fn state_json(st: &State) -> String {
     .to_string()
 }
 
+/// Batas baca `stats.json`: berkasnya milik user, dibaca juga oleh inti mode admin.
+const MAX_STATE: u64 = 64 * 1024;
+
 fn load_state(path: &Path) -> State {
-    std::fs::read_to_string(path)
+    read_limited(path, MAX_STATE)
         .map(|t| parse_state(&t))
         .unwrap_or_default()
+}
+
+/// Baca paling banyak `max` byte sebagai teks; lebih besar = galat.
+fn read_limited(path: &Path, max: u64) -> std::io::Result<String> {
+    use std::io::Read;
+    let mut s = String::new();
+    std::fs::File::open(path)?
+        .take(max + 1)
+        .read_to_string(&mut s)?;
+    if s.len() as u64 > max {
+        return Err(std::io::Error::other("terlalu besar"));
+    }
+    Ok(s)
 }
 
 fn persist(path: &Path, st: &State) {
@@ -648,6 +664,15 @@ mod tests {
         );
         assert!(out.len() <= 20_000);
         assert_eq!(strip_dirs(&"a".repeat(30_000)).len(), 20_000);
+    }
+
+    #[test]
+    fn state_besar_ditolak() {
+        let d = std::env::temp_dir().join(format!("zov-state-{}", std::process::id()));
+        std::fs::write(&d, "x".repeat(70)).unwrap();
+        assert!(read_limited(&d, 64).is_err());
+        assert_eq!(read_limited(&d, 70).unwrap().len(), 70);
+        let _ = std::fs::remove_file(&d);
     }
 
     #[test]

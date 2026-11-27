@@ -12,9 +12,9 @@ use windows_sys::Win32::UI::Input::KeyboardAndMouse::{
     GetAsyncKeyState, RegisterHotKey, UnregisterHotKey, MOD_NOREPEAT, VK_LBUTTON, VK_RBUTTON,
 };
 use windows_sys::Win32::UI::WindowsAndMessaging::{
-    CallNextHookEx, GetMessageW, GetSystemMetrics, PeekMessageW, PostThreadMessageW,
-    SetWindowsHookExW, KBDLLHOOKSTRUCT, MSG, PM_NOREMOVE, SM_SWAPBUTTON, WH_KEYBOARD_LL, WM_HOTKEY,
-    WM_KEYDOWN, WM_KEYUP, WM_SYSKEYDOWN, WM_SYSKEYUP,
+    CallNextHookEx, GetMessageW, GetSystemMetrics, PeekMessageW, PostThreadMessageW, SetTimer,
+    SetWindowsHookExW, UnhookWindowsHookEx, KBDLLHOOKSTRUCT, MSG, PM_NOREMOVE, SM_SWAPBUTTON,
+    WH_KEYBOARD_LL, WM_HOTKEY, WM_KEYDOWN, WM_KEYUP, WM_SYSKEYDOWN, WM_SYSKEYUP, WM_TIMER,
 };
 
 /// Tombol `vk` sedang turun secara fisik. Desktop lain aktif (Win+L, UAC) = 0 = dianggap lepas.
@@ -97,6 +97,8 @@ pub fn hook_event(vks: &[u32], vk: u32, down: bool) -> Option<usize> {
 /// Mode tanpa ambil alih: tombol terdaftar dan thread UI tujuan WM_HOTKEY. Ditulis
 /// sebelum hook dipasang.
 static HOOK_VKS: OnceLock<Vec<u32>> = OnceLock::new();
+/// Interval pasang ulang hook (ms).
+const HOOK_REFRESH_MS: u32 = 60_000;
 static UI_THREAD: AtomicU32 = AtomicU32::new(0);
 
 /// Hook keyboard tingkat rendah: selalu meneruskan tombol (`CallNextHookEx`); isinya hanya
@@ -136,25 +138,39 @@ fn start_hook(vks: &[u32]) -> Result<(), Box<dyn Error>> {
     }
     let (tx, rx) = std::sync::mpsc::channel::<Result<(), String>>();
     std::thread::spawn(move || {
-        // SAFETY: hook global (thread 0) dengan modul exe ini; `hook_proc` hidup selama proses.
-        let hook = unsafe {
-            SetWindowsHookExW(
-                WH_KEYBOARD_LL,
-                Some(hook_proc),
-                GetModuleHandleW(std::ptr::null()),
-                0,
-            )
+        let install = || {
+            // SAFETY: hook global (thread 0) dengan modul exe ini; `hook_proc` hidup selama proses.
+            unsafe {
+                SetWindowsHookExW(
+                    WH_KEYBOARD_LL,
+                    Some(hook_proc),
+                    GetModuleHandleW(std::ptr::null()),
+                    0,
+                )
+            }
         };
+        let mut hook = install();
         if hook.is_null() {
             let _ = tx.send(Err(std::io::Error::last_os_error().to_string()));
             return;
         }
         let _ = tx.send(Ok(()));
-        // Batas: hook yang dilepas Windows (batas waktu) tidak dipasang ulang; isi hook hanya
-        // operasi atomik, jadi tidak diharapkan. Tambah pemasang ulang kalau ternyata terjadi.
+        // Windows melepas hook diam-diam kalau pernah melewati batas waktu (mis. setelah resume),
+        // tanpa pemberitahuan. Pasang ulang tiap 60 s: hook baru dulu, baru yang lama dilepas.
+        // SAFETY: timer milik thread ini, tanpa jendela dan tanpa callback.
+        unsafe { SetTimer(std::ptr::null_mut(), 0, HOOK_REFRESH_MS, None) };
         let mut msg = MSG::default();
-        // SAFETY: `msg` valid; loop ini hanya menjalankan hook. Hook lepas saat proses keluar.
-        while unsafe { GetMessageW(&mut msg, std::ptr::null_mut(), 0, 0) } > 0 {}
+        // SAFETY: `msg` valid; loop ini hanya menjalankan hook dan timernya.
+        while unsafe { GetMessageW(&mut msg, std::ptr::null_mut(), 0, 0) } > 0 {
+            if msg.message == WM_TIMER {
+                let fresh = install();
+                if !fresh.is_null() {
+                    // SAFETY: `hook` dipasang thread ini dan diganti `fresh`; gagal = sudah dilepas.
+                    unsafe { UnhookWindowsHookEx(hook) };
+                    hook = fresh;
+                }
+            }
+        }
     });
     let r = rx.recv().map_err(|e| e.to_string())?;
     r.map_err(|os| {

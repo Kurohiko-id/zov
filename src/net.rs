@@ -8,13 +8,14 @@ use crate::packet::{Key, Kind, Opened, Opener, Sealer, MAX_DATAGRAM, MAX_PAYLOAD
 use crate::policy::{self, Sink};
 use crate::probe::{self, Shared};
 use crate::ui;
+use cpal::traits::StreamTrait;
 use cpal::Stream;
 use opus_pure::{Application, OpusDecoder, OpusEncoder};
 use rtrb::{Producer, RingBuffer};
 use std::error::Error;
 use std::io::ErrorKind;
 use std::net::{IpAddr, Ipv4Addr, SocketAddr, UdpSocket};
-use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, AtomicU8, Ordering};
 use std::sync::{mpsc, Arc, Mutex, MutexGuard, OnceLock, PoisonError};
 use std::time::{Duration, Instant};
 
@@ -34,6 +35,16 @@ const RECEIVING_FOR: Duration = Duration::from_millis(400);
 
 /// Sedang mengirim suara (mic terbuka); ditulis thread bicara, dibaca UI.
 pub static SENDING: AtomicBool = AtomicBool::new(false);
+/// Device `output` dari config: `OUTPUT_UNKNOWN` sampai thread jaringan mengeceknya pertama kali,
+/// lalu `OUTPUT_PRESENT`/`OUTPUT_MISSING` tiap sinyal (2 s). Dibaca UI untuk notif guard supaya
+/// device tidak dienumerasi dua kali.
+pub static OUTPUT_STATE: AtomicU8 = AtomicU8::new(OUTPUT_UNKNOWN);
+pub const OUTPUT_UNKNOWN: u8 = 0;
+pub const OUTPUT_PRESENT: u8 = 1;
+pub const OUTPUT_MISSING: u8 = 2;
+/// Speaker di-pause setelah sekian lama tanpa suara masuk (callback audio berhenti), dan
+/// dijalankan lagi saat paket suara pertama datang.
+const SPEAKER_IDLE: Duration = Duration::from_secs(3);
 /// Milidetik sejak start + 1 saat paket suara terakhir diputar; 0 = belum pernah.
 static LAST_VOICE: AtomicU64 = AtomicU64::new(0);
 
@@ -171,6 +182,9 @@ pub fn serve(
     let mut shown = stats;
     let mut last_print = Instant::now();
     let mut next = Instant::now();
+    // Speaker sedang jalan (callback aktif) dan kapan suara terakhir diputar.
+    let mut playing = false;
+    let mut last_voice = Instant::now();
 
     loop {
         let now = Instant::now();
@@ -195,17 +209,24 @@ pub fn serve(
             // Batas: paket yang sama ke semua tujuan; duplikat di penerima dibuang sebagai ulangan.
             next = now + BEACON_EVERY;
             // Output dihitung ulang tiap tik: device bisa hilang atau muncul, status bisa berubah.
-            let want = policy::sink(
-                cfg.output.as_deref(),
-                cfg.output.as_deref().is_some_and(audio::output_exists),
-                probe::read(status).streaming,
+            let found = cfg.output.as_deref().is_some_and(audio::output_exists);
+            OUTPUT_STATE.store(
+                if found {
+                    OUTPUT_PRESENT
+                } else {
+                    OUTPUT_MISSING
+                },
+                Ordering::Relaxed,
             );
+            let want = policy::sink(cfg.output.as_deref(), found, probe::read(status).streaming);
             let was_broken = broken.swap(false, Ordering::Relaxed);
             if cur != Some(want) || was_broken {
                 open = None; // tutup dulu (tidak ada stream lama yang tertinggal)
                 match open_out(cfg, want, &out_delay, &broken) {
                     Ok(o) => {
                         open = o;
+                        // `open_out` menjalankan stream; kalau diam, di-pause di bawah.
+                        playing = open.is_some();
                         open_failed = false;
                         if cur != Some(want) {
                             println!("{}", sink_line(cfg, want));
@@ -220,6 +241,12 @@ pub fn serve(
                         }
                         open_failed = true;
                     }
+                }
+            }
+            if playing && last_voice.elapsed() >= SPEAKER_IDLE {
+                if let Some((s, _)) = open.as_ref() {
+                    // Gagal pause = biarkan jalan; dicoba lagi di sinyal berikutnya.
+                    playing = s.pause().is_err();
                 }
             }
             let gone = lock(roster).expire(now);
@@ -282,6 +309,12 @@ pub fn serve(
                         cur == Some(policy::Sink::Named),
                         st.streaming,
                     ));
+                if fits && !playing {
+                    if let Some((s, _)) = open.as_ref() {
+                        playing = s.play().is_ok();
+                    }
+                }
+                last_voice = now;
                 let mut tx = open.as_mut().filter(|_| fits).map(|(_, tx)| tx);
                 for _ in 0..gap.min(MAX_CONCEAL) {
                     play(
@@ -303,7 +336,7 @@ pub fn serve(
             Err(e) => return Err(e.into()),
         }
 
-        if stats != shown && last_print.elapsed() >= Duration::from_secs(1) {
+        if stats_due(&shown, &stats, last_print.elapsed()) {
             let queued = open
                 .as_ref()
                 .map_or(0, |(_, tx)| (QUEUE - tx.slots()) * 1000 / RATE as usize);
@@ -316,6 +349,18 @@ pub fn serve(
             last_print = Instant::now();
         }
     }
+}
+
+/// Baris statistik perlu dicetak? Paling sering tiap 1 s kalau suara yang sah berubah; kalau yang
+/// berubah hanya `ditolak`/`bukan lokal` (bisa dibuat siapa pun di LAN tanpa kunci), paling sering
+/// tiap 60 s, supaya paket sampah tidak memenuhi `zov.log`.
+fn stats_due(shown: &Stats, now: &Stats, since: Duration) -> bool {
+    if shown == now {
+        return false;
+    }
+    let voice = |s: &Stats| (s.played, s.late, s.busy, s.full, s.paused);
+    let min = if voice(shown) != voice(now) { 1 } else { 60 };
+    since >= Duration::from_secs(min)
 }
 
 /// Stream output beserta ujung tulis antreannya; `None` = bisu.
@@ -719,6 +764,23 @@ mod tests {
 
     fn ip(s: &str) -> IpAddr {
         s.parse().unwrap()
+    }
+
+    #[test]
+    fn baris_statistik_sampah_dibatasi() {
+        let a = Stats::default();
+        let junk = Stats {
+            rejected: 500,
+            foreign: 3,
+            ..Stats::default()
+        };
+        let voice = Stats { played: 1, ..junk };
+        let s = Duration::from_secs;
+        assert!(!stats_due(&a, &a, s(999)));
+        assert!(!stats_due(&a, &junk, s(59)));
+        assert!(stats_due(&a, &junk, s(60)));
+        assert!(!stats_due(&junk, &voice, Duration::from_millis(999)));
+        assert!(stats_due(&junk, &voice, s(1)));
     }
 
     #[test]

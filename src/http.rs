@@ -6,7 +6,9 @@ use windows_sys::Win32::Networking::WinHttp::{
     WinHttpCloseHandle, WinHttpConnect, WinHttpOpen, WinHttpOpenRequest, WinHttpQueryHeaders,
     WinHttpReadData, WinHttpReceiveResponse, WinHttpSendRequest, WinHttpSetOption,
     WinHttpSetTimeouts, WINHTTP_ACCESS_TYPE_DEFAULT_PROXY, WINHTTP_FLAG_SECURE,
-    WINHTTP_QUERY_CONTENT_LENGTH, WINHTTP_QUERY_FLAG_NUMBER, WINHTTP_QUERY_STATUS_CODE,
+    WINHTTP_OPTION_REDIRECT_POLICY, WINHTTP_OPTION_REDIRECT_POLICY_NEVER,
+    WINHTTP_QUERY_CONTENT_LENGTH, WINHTTP_QUERY_FLAG_NUMBER, WINHTTP_QUERY_LOCATION,
+    WINHTTP_QUERY_STATUS_CODE,
 };
 
 /// Batas body kiriman dan balasan yang dibaca.
@@ -30,8 +32,8 @@ fn wide(s: &str) -> Vec<u16> {
 
 /// Satu permintaan HTTPS (port 443). `max` = batas balasan: `truncate` memotong diam-diam di batas
 /// (statistik), kalau tidak balasan yang lebih besar dari `max` dianggap gagal (cek rilis, unduhan).
-/// `timeout_ms` berlaku per fase. `follow` = ikut redirect dengan kebijakan bawaan WinHTTP
-/// (HTTPS ke HTTP ditolak); kalau tidak, balasan hanya dari host yang diminta.
+/// `timeout_ms` berlaku per fase. Redirect tidak pernah diikuti WinHTTP: balasan 3xx dikembalikan
+/// beserta `Location`, dan pemanggil yang memutuskan (host diperiksa daftar putih).
 pub struct Req<'a> {
     pub verb: &'a str,
     pub host: &'a str,
@@ -41,12 +43,18 @@ pub struct Req<'a> {
     pub timeout_ms: i32,
     pub max: usize,
     pub truncate: bool,
-    pub follow: bool,
+}
+
+/// Balasan: kode status, isi, dan header `Location` (hanya untuk 3xx, kalau ada).
+pub struct Resp {
+    pub code: u32,
+    pub body: Vec<u8>,
+    pub location: Option<String>,
 }
 
 /// Jalankan `r`. Hasil: kode status dan balasan; `None` = gagal, tanpa detail. `progress` dipanggil
 /// tiap potongan dengan (byte diterima, Content-Length kalau ada).
-pub fn request(r: &Req, progress: &mut dyn FnMut(u64, Option<u64>)) -> Option<(u32, Vec<u8>)> {
+pub fn request(r: &Req, progress: &mut dyn FnMut(u64, Option<u64>)) -> Option<Resp> {
     if r.body.len() > MAX_BODY {
         return None;
     }
@@ -88,16 +96,16 @@ pub fn request(r: &Req, progress: &mut dyn FnMut(u64, Option<u64>)) -> Option<(u
         if req.0.is_null() {
             return None;
         }
-        if !r.follow {
-            // Tanpa redirect: balasan hanya dari host tetap yang diminta.
-            let never: u32 =
-                windows_sys::Win32::Networking::WinHttp::WINHTTP_OPTION_REDIRECT_POLICY_NEVER;
-            WinHttpSetOption(
-                req.0,
-                windows_sys::Win32::Networking::WinHttp::WINHTTP_OPTION_REDIRECT_POLICY,
-                (&never as *const u32).cast(),
-                4,
-            );
+        // Tanpa redirect otomatis: balasan hanya dari host yang diminta. Gagal dipasang = gagal.
+        let never: u32 = WINHTTP_OPTION_REDIRECT_POLICY_NEVER;
+        if WinHttpSetOption(
+            req.0,
+            WINHTTP_OPTION_REDIRECT_POLICY,
+            (&never as *const u32).cast(),
+            4,
+        ) == 0
+        {
+            return None;
         }
         let hdr_ptr = if hdr.is_empty() {
             std::ptr::null()
@@ -129,6 +137,26 @@ pub fn request(r: &Req, progress: &mut dyn FnMut(u64, Option<u64>)) -> Option<(u
         ) == 0
         {
             return None;
+        }
+        if (300..400).contains(&code) {
+            // Isi balasan redirect tidak dibaca; `Location` maks 2048 karakter.
+            let mut loc = [0u16; 2048];
+            let mut n = size_of_val(&loc) as u32;
+            let location = (WinHttpQueryHeaders(
+                req.0,
+                WINHTTP_QUERY_LOCATION,
+                std::ptr::null(),
+                loc.as_mut_ptr().cast(),
+                &mut n,
+                std::ptr::null_mut(),
+            ) != 0)
+                .then(|| String::from_utf16(loc.get(..n as usize / 2).unwrap_or_default()).ok())
+                .flatten();
+            return Some(Resp {
+                code,
+                body: Vec::new(),
+                location,
+            });
         }
         let mut len = 0u32;
         let mut n = size_of::<u32>() as u32;
@@ -162,7 +190,11 @@ pub fn request(r: &Req, progress: &mut dyn FnMut(u64, Option<u64>)) -> Option<(u
             progress(out.len() as u64, total);
         }
         out.truncate(r.max);
-        Some((code, out))
+        Some(Resp {
+            code,
+            body: out,
+            location: None,
+        })
     }
 }
 
@@ -184,9 +216,8 @@ pub fn post(
         timeout_ms,
         max: MAX_BODY,
         truncate: true,
-        follow: false,
     };
-    request(&r, &mut |_, _| {})
+    request(&r, &mut |_, _| {}).map(|x| (x.code, x.body))
 }
 
 #[cfg(test)]

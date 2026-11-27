@@ -88,7 +88,7 @@ Root: HKA; Subkey: "Software\Zov"; ValueType: string; ValueName: "Bahasa"; Value
 
 [UninstallDelete]
 ; Sisa installer update dari mode administrator (ditaruh di folder app, lihat update.rs).
-Type: files; Name: "{app}\Zov-Setup-update.exe"
+Type: files; Name: "{app}\Zov-Setup-update*.exe"
 
 [Run]
 Filename: "{app}\{#MyAppExeName}"; Description: "{cm:LaunchProgram,{#MyAppName}}"; Flags: nowait postinstall skipifsilent

@@ -5,7 +5,6 @@ mod draw;
 pub(crate) mod tray;
 mod widget;
 
-use crate::audio;
 use crate::config::{valid_name, Widget};
 use crate::hotkey::{self, Hotkeys};
 use crate::i18n::{self, t, Key, Lang};
@@ -76,9 +75,14 @@ fn child_cmd(exe: &std::path::Path) -> Command {
     cmd
 }
 
-const TICK_MS: u32 = 250;
-/// Cek status guard tiap sekian tik (1 s); cek device output tidak murah.
-const GUARD_EVERY: u32 = 4;
+/// Tik cepat selama ada yang berlangsung (tombol ditahan, bicara, suara masuk), lambat saat diam.
+const TICK_FAST_MS: u32 = 250;
+const TICK_SLOW_MS: u32 = 1000;
+/// Jeda cek status guard.
+const GUARD_EVERY: std::time::Duration = std::time::Duration::from_secs(1);
+/// Id timer thread dan intervalnya sekarang (hanya thread UI).
+static TIMER: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+static TIMER_MS: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
 const ID_EXIT: usize = 1;
 const ID_SETTINGS: usize = 2;
 /// id menu untuk entri ke-i = `ID_FIRST + i`.
@@ -116,7 +120,8 @@ struct Ctx {
     widget: Widget,
     /// Alasan intercom sedang dibisukan guard; `None` = tidak.
     muted: Option<Key>,
-    ticks: u32,
+    /// Cek guard terakhir; `None` = belum pernah.
+    guard_at: Option<std::time::Instant>,
 }
 
 thread_local! {
@@ -164,6 +169,7 @@ fn refresh() {
 /// Pointer ditekan: minta thread bicara mulai ke tujuan aktif.
 fn press() {
     POINTER_DOWN.store(true, Ordering::Relaxed);
+    fast_tick();
     ctx(|c| {
         // Kirim gagal = thread bicara sudah mati; app akan keluar sendiri.
         let _ = c.tx.send(Cmd {
@@ -192,18 +198,27 @@ fn muted_reason(
         .then_some(Key::MutedNoOutput)
 }
 
-/// Hitung ulang status bisu tiap `GUARD_EVERY` tik; balon tray sekali saat berubah jadi bisu.
+/// Hitung ulang status bisu tiap `GUARD_EVERY`; balon tray sekali saat berubah jadi bisu. Ada
+/// tidaknya device output dibaca dari thread jaringan (`net::OUTPUT_STATE`), tidak dienumerasi lagi;
+/// sebelum thread jaringan mengeceknya, status bisu tidak diubah (tanpa balon palsu saat start).
 fn check_guard() {
     let due = ctx(|c| {
-        c.ticks = c.ticks.wrapping_add(1);
-        (c.ticks % GUARD_EVERY == 0).then(|| (probe::read(&c.guard.status), c.guard.output.clone()))
+        let now = std::time::Instant::now();
+        let due = c
+            .guard_at
+            .is_none_or(|t| now.duration_since(t) >= GUARD_EVERY);
+        if due {
+            c.guard_at = Some(now);
+        }
+        due.then(|| (probe::read(&c.guard.status), c.guard.output.clone()))
     })
     .flatten();
     let Some((st, output)) = due else { return };
-    // Di luar `ctx`: cek device menyentuh Win32.
-    let now = muted_reason(&st, output.as_deref(), || {
-        output.as_deref().is_some_and(audio::output_exists)
-    });
+    let state = net::OUTPUT_STATE.load(Ordering::Relaxed);
+    if output.is_some() && state == net::OUTPUT_UNKNOWN {
+        return;
+    }
+    let now = muted_reason(&st, output.as_deref(), || state == net::OUTPUT_PRESENT);
     let changed = ctx(|c| {
         let was = std::mem::replace(&mut c.muted, now);
         (was != now).then_some(c.guard.notif)
@@ -462,6 +477,38 @@ fn tick() {
     widget::sync();
     tray::refresh();
     check_guard();
+    // Diam = tik lambat (1 s); selama tombol ditahan, bicara, atau suara masuk = 250 ms.
+    let busy = POINTER_DOWN.load(Ordering::Relaxed)
+        || net::SENDING.load(Ordering::Relaxed)
+        || net::receiving();
+    let want = if busy { TICK_FAST_MS } else { TICK_SLOW_MS };
+    if TIMER_MS.swap(want, Ordering::Relaxed) != want {
+        set_tick(want);
+    }
+}
+
+/// Ganti interval timer thread. Hasil `SetTimer` disimpan: kalau Windows memberi id baru, id itulah
+/// yang dipakai berikutnya (tidak ada timer ganda).
+fn set_tick(ms: u32) {
+    // SAFETY: tanpa jendela; id timer thread yang sama diganti intervalnya.
+    let id = unsafe {
+        SetTimer(
+            std::ptr::null_mut(),
+            TIMER.load(Ordering::Relaxed),
+            ms,
+            None,
+        )
+    };
+    if id != 0 {
+        TIMER.store(id, Ordering::Relaxed);
+    }
+}
+
+/// Bangunkan tik cepat sekarang (mis. tombol baru ditekan) tanpa menunggu tik lambat.
+fn fast_tick() {
+    if TIMER_MS.swap(TICK_FAST_MS, Ordering::Relaxed) != TICK_FAST_MS {
+        set_tick(TICK_FAST_MS);
+    }
 }
 
 /// Thread utama: daftar sudah terpasang di `hk`; buat tray dan widget, lalu loop pesan.
@@ -486,7 +533,7 @@ pub fn run(
             guard,
             widget,
             muted: None,
-            ticks: 0,
+            guard_at: None,
         });
     });
     tray::create()?;
@@ -495,7 +542,9 @@ pub fn run(
     }
     // Timer milik thread (tanpa jendela): tetap hidup walau jendela widget ikut hancur.
     // SAFETY: tanpa jendela dan tanpa callback; pesan WM_TIMER ditangani di loop di bawah.
-    unsafe { SetTimer(std::ptr::null_mut(), 0, TICK_MS, None) };
+    let id = unsafe { SetTimer(std::ptr::null_mut(), 0, TICK_FAST_MS, None) };
+    TIMER.store(id, Ordering::Relaxed);
+    TIMER_MS.store(TICK_FAST_MS, Ordering::Relaxed);
     tick();
     let mut msg = MSG::default();
     loop {

@@ -19,6 +19,9 @@ const RETRY: Duration = Duration::from_secs(3);
 const REASK_MIN: Duration = Duration::from_millis(250);
 const RECHECK: Duration = Duration::from_secs(15);
 const READ_TIMEOUT: Duration = Duration::from_secs(30);
+/// Pesan "tidak ada pesan" sudah dicatat; dihapus lagi saat pesan berikutnya datang (sekali saja,
+/// bukan tiap sambung ulang selama Wave Link macet).
+static SILENT: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 /// `getChannels` ±25 KB pada setup biasa (ada `image.imgData` base64 per channel), bisa lebih besar.
 const MAX_MSG: usize = 1024 * 1024;
 const MAX_INFO: usize = 4 * 1024;
@@ -291,18 +294,43 @@ fn session(port: u16, headset: &[String], output: Option<&str>, shared: &Shared)
     let mut last_route: Option<String> = None;
     let mut asked = Instant::now();
     let mut pending = false;
+    // Wave Link boleh diam lama (event level hanya saat ada suara). Diam `READ_TIMEOUT` = tanya
+    // daftar output; kalau pertanyaan itu pun tidak dijawab dalam `READ_TIMEOUT`, Wave Link macet
+    // walau soket masih terbuka: sambung ulang, status output jadi tidak terbaca.
+    let mut probing = false;
+    let mut probed_at = Instant::now();
     loop {
         let m = match ws.read() {
-            Ok(Message::Text(t)) => parse(t.as_str()),
+            Ok(Message::Text(t)) => {
+                probing = false;
+                SILENT.store(false, std::sync::atomic::Ordering::Relaxed);
+                parse(t.as_str())
+            }
             Ok(Message::Close(_)) => return,
-            Ok(_) => continue,
-            // Timeout bukan galat: Wave Link cuma sedang diam.
+            // Ping/biner tidak dihitung jawaban: pertanyaan yang tidak dijawab tetap berarti macet.
+            Ok(_) => {
+                if probing && probed_at.elapsed() >= READ_TIMEOUT {
+                    return;
+                }
+                continue;
+            }
             Err(tungstenite::Error::Io(e))
                 if matches!(
                     e.kind(),
                     std::io::ErrorKind::WouldBlock | std::io::ErrorKind::TimedOut
                 ) =>
             {
+                if probing {
+                    if !SILENT.swap(true, std::sync::atomic::Ordering::Relaxed) {
+                        eprintln!("Wave Link: tidak menjawab, sambung ulang");
+                    }
+                    return;
+                }
+                probing = true;
+                probed_at = Instant::now();
+                if ws.send(ask(1, "getOutputDevices")).is_err() {
+                    return;
+                }
                 continue;
             }
             Err(_) => return,

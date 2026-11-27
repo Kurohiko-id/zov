@@ -2,18 +2,20 @@
 
 use super::draw::{self, Mode};
 use crate::i18n::{self, t, Key};
-use std::sync::atomic::{AtomicIsize, AtomicU32, AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicI32, AtomicIsize, AtomicU32, AtomicUsize, Ordering};
 use windows_sys::w;
 use windows_sys::Win32::Foundation::{HWND, LPARAM, LRESULT, POINT, WPARAM};
 use windows_sys::Win32::System::LibraryLoader::GetModuleHandleW;
+use windows_sys::Win32::UI::HiDpi::{GetDpiForWindow, GetSystemMetricsForDpi};
 use windows_sys::Win32::UI::Shell::{
     Shell_NotifyIconW, NIF_ICON, NIF_INFO, NIF_MESSAGE, NIF_TIP, NIIF_WARNING, NIM_ADD, NIM_DELETE,
     NIM_MODIFY, NOTIFYICONDATAW,
 };
 use windows_sys::Win32::UI::WindowsAndMessaging::{
-    ChangeWindowMessageFilterEx, CreateWindowExW, DefWindowProcW, GetCursorPos, GetSystemMetrics,
-    PostMessageW, RegisterClassExW, RegisterWindowMessageW, HICON, MSGFLT_ALLOW, SM_CXSMICON,
-    WM_APP, WM_LBUTTONUP, WM_RBUTTONUP, WNDCLASSEXW, WS_OVERLAPPED,
+    ChangeWindowMessageFilterEx, CreateWindowExW, DefWindowProcW, DestroyIcon, FindWindowW,
+    GetCursorPos, GetSystemMetrics, PostMessageW, RegisterClassExW, RegisterWindowMessageW, HICON,
+    MSGFLT_ALLOW, SM_CXSMICON, WM_APP, WM_DISPLAYCHANGE, WM_DPICHANGED, WM_LBUTTONUP, WM_RBUTTONUP,
+    WM_SETTINGCHANGE, WNDCLASSEXW, WS_OVERLAPPED,
 };
 
 /// Pesan dari icon tray ke jendela ini.
@@ -31,6 +33,13 @@ static ICONS: [AtomicIsize; 4] = [
 ];
 /// Indeks mode yang sedang tampil di tray.
 static SHOWN: AtomicUsize = AtomicUsize::new(usize::MAX);
+/// Icon sudah terpasang di tray. Selama belum (`NIM_ADD` gagal, mis. shell masih sibuk saat
+/// logon), tiap tik mencoba lagi.
+static ADDED: AtomicBool = AtomicBool::new(false);
+/// Galat pasang sudah dicatat (sekali saja, bukan tiap tik).
+static ADD_WARNED: AtomicBool = AtomicBool::new(false);
+/// Ukuran (px) icon yang sedang dipakai.
+static SIZE: AtomicI32 = AtomicI32::new(0);
 
 /// Jendela tersembunyi ini; pemilik menu. Null sebelum `create`.
 pub fn hwnd() -> HWND {
@@ -91,13 +100,54 @@ pub fn create() -> Result<(), String> {
                 ChangeWindowMessageFilterEx(wnd, m, MSGFLT_ALLOW, std::ptr::null_mut());
             }
         }
-        let size = GetSystemMetrics(SM_CXSMICON).max(16);
-        for (slot, mode) in ICONS.iter().zip(Mode::ALL) {
-            slot.store(draw::icon(size, mode) as isize, Ordering::Relaxed);
-        }
     }
+    make_icons(icon_size());
     add();
     Ok(())
+}
+
+/// Ukuran icon kecil (px) untuk DPI taskbar utama; cadangan metrik sistem proses ini.
+fn icon_size() -> i32 {
+    // SAFETY: nama kelas statis berakhiran nol; handle hanya ditanya DPI-nya.
+    let dpi = unsafe {
+        let bar = FindWindowW(w!("Shell_TrayWnd"), std::ptr::null());
+        if bar.is_null() {
+            0
+        } else {
+            GetDpiForWindow(bar)
+        }
+    };
+    // SAFETY: hanya membaca metrik.
+    let size = unsafe {
+        if dpi == 0 {
+            GetSystemMetrics(SM_CXSMICON)
+        } else {
+            GetSystemMetricsForDpi(SM_CXSMICON, dpi)
+        }
+    };
+    size.max(16)
+}
+
+/// Buat icon semua mode ukuran `size`; icon lama dihancurkan.
+fn make_icons(size: i32) {
+    for (slot, mode) in ICONS.iter().zip(Mode::ALL) {
+        let old = slot.swap(draw::icon(size, mode) as isize, Ordering::Relaxed);
+        if old != 0 {
+            // SAFETY: icon dibuat `draw::icon` di thread ini dan tidak dipakai lagi.
+            unsafe { DestroyIcon(old as HICON) };
+        }
+    }
+    SIZE.store(size, Ordering::Relaxed);
+}
+
+/// DPI atau tampilan berubah: buat ulang icon kalau ukurannya berubah, lalu tampilkan lagi.
+fn resize() {
+    let size = icon_size();
+    if size != SIZE.load(Ordering::Relaxed) {
+        make_icons(size);
+        SHOWN.store(usize::MAX, Ordering::Relaxed);
+        refresh();
+    }
 }
 
 fn data(mode: usize) -> NOTIFYICONDATAW {
@@ -121,15 +171,23 @@ fn add() {
     let nid = data(mode);
     // SAFETY: `nid` valid selama panggilan.
     let ok = unsafe { Shell_NotifyIconW(NIM_ADD, &nid) } != 0;
+    ADDED.store(ok, Ordering::Relaxed);
     if ok {
         SHOWN.store(mode, Ordering::Relaxed);
-    } else {
-        eprintln!("icon tray gagal dipasang");
+        if ADD_WARNED.swap(false, Ordering::Relaxed) {
+            println!("icon tray terpasang");
+        }
+    } else if !ADD_WARNED.swap(true, Ordering::Relaxed) {
+        eprintln!("icon tray gagal dipasang, dicoba lagi");
     }
 }
 
-/// Ganti gambar icon kalau mode berubah.
+/// Ganti gambar icon kalau mode berubah; pasang ulang kalau belum terpasang.
 pub fn refresh() {
+    if !ADDED.load(Ordering::Relaxed) {
+        add();
+        return;
+    }
     let mode = index(super::view().0);
     if SHOWN.load(Ordering::Relaxed) != mode {
         let nid = data(mode);
@@ -183,8 +241,10 @@ unsafe extern "system" fn wndproc(wnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -
             }
             _ => {}
         },
+        WM_DISPLAYCHANGE | WM_SETTINGCHANGE | WM_DPICHANGED => resize(),
         m if m != 0 && m == TASKBAR_CREATED.load(Ordering::Relaxed) => {
             println!("tray dipasang ulang (Explorer restart)");
+            make_icons(icon_size());
             add();
         }
         _ => {}

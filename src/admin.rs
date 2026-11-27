@@ -407,6 +407,11 @@ pub fn run_elevated(on: bool) -> Elevate {
 /// Buka `target` (URL atau exe) lewat Explorer, jadi hasilnya jalan dengan hak user biasa
 /// walau proses ini elevated.
 pub fn open_unelevated(target: &str) -> std::io::Result<()> {
+    // Tanpa shell yang jalan, explorer.exe dari proses admin bisa jadi shell baru yang ikut admin.
+    // SAFETY: tanpa argumen; hanya menanyakan jendela desktop shell.
+    if unsafe { windows_sys::Win32::UI::WindowsAndMessaging::GetShellWindow() }.is_null() {
+        return Err(std::io::Error::other("shell Windows tidak jalan"));
+    }
     // Path lengkap, bukan pencarian PATH.
     let explorer = win_dir(GetWindowsDirectoryW)
         .ok_or_else(|| std::io::Error::other("folder Windows"))?

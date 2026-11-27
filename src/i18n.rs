@@ -240,7 +240,7 @@ keys! {
     UpdateInstalling => "Memasang...", "Installing...";
     UpdateInstallFail => "Gagal memasang update", "Could not install the update";
     UpdateBalloonTitle => "Zov v{} tersedia", "Zov v{} available";
-    UpdateBalloonText => "Buka Settings > Umum untuk memasang.", "Open Settings > General to install.";
+    UpdateBalloonText => "Buka Settings > Tentang untuk memasang.", "Open Settings > About to install.";
     SupportTitle => "Dukung developer", "Support the developer";
     SupportSite => "Dukung developer di kurohiko.id", "Support the developer at kurohiko.id";
     HelpTitle => "Bantuan", "Help";

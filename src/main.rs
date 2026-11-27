@@ -114,8 +114,10 @@ fn log_file() -> std::io::Result<std::fs::File> {
         .parent()
         .map(std::path::Path::to_path_buf)
         .ok_or_else(|| std::io::Error::other("folder config"))?;
-    std::fs::create_dir_all(&dir)?;
-    std::fs::File::create(dir.join("zov.log"))
+    zov::safefs::ensure_dir(&dir)?;
+    // Inti mode admin menulis di folder milik user: folder dikunci dan link ditolak (safefs).
+    let _locks = zov::safefs::guard(&dir)?;
+    zov::safefs::create_fresh(&dir.join("zov.log"))
 }
 
 /// Satu `zov run` per sesi Windows. Mutex yang sudah dipegang proses lain ditunggu sampai `wait`

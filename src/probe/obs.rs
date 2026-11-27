@@ -12,6 +12,8 @@ use tungstenite::protocol::WebSocketConfig;
 use tungstenite::Message;
 
 const RETRY: Duration = Duration::from_secs(3);
+/// Jeda cek berikutnya saat OBS tidak jalan (snapshot semua proses).
+const IDLE_RETRY: Duration = Duration::from_secs(10);
 const READ_TIMEOUT: Duration = Duration::from_secs(10);
 const MAX_MSG: usize = 64 * 1024;
 /// Event Outputs (1 << 6).
@@ -303,7 +305,8 @@ fn session(port: u16, password: Option<&str>, shared: &Shared, warned: &mut bool
 pub fn run(port: u16, password: Option<&str>, shared: &Shared) {
     let mut warned = false;
     loop {
-        if obs_running() {
+        let running = obs_running();
+        if running {
             set_streaming(shared, None);
             if session(port, password, shared, &mut warned) == Fail::Auth && !warned {
                 warned = true;
@@ -313,7 +316,7 @@ pub fn run(port: u16, password: Option<&str>, shared: &Shared) {
         } else {
             set_streaming(shared, Some(false));
         }
-        std::thread::sleep(RETRY);
+        std::thread::sleep(if running { RETRY } else { IDLE_RETRY });
     }
 }
 
