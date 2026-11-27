@@ -1,0 +1,189 @@
+<!-- Gambar promo Zov 1600x900: teks kiri, jendela Settings kanan (meniru ui/settings.slint, teks dari src/i18n.rs).
+     Dirender ke PNG oleh assets/render-promo.sh. Hash: #<scene>-<lang>, scene = hotkeys | devices | audio, lang = en | id -->
+<style>
+:root{
+  --acc:#FF5A3C; --fg:#ECEDEF; --mute:#a3a9b4;
+  /* Palette dari settings.slint */
+  --win:#202020; --side:#1b1b1b; --card:#2b2b2b; --active:#333333; --text:#ffffff; --dim:#9d9d9d; --blue:#60cdff;
+  --field:#2d2d2d; --edge:rgb(255 255 255 / .08);
+  --icons:"Segoe Fluent Icons","Segoe MDL2 Assets";
+}
+*{box-sizing:border-box;margin:0}
+html,body{width:1600px;height:900px;overflow:hidden}
+body{
+  background:
+    radial-gradient(760px 560px at 70% 52%, rgb(255 90 60 / .10), transparent 70%),
+    radial-gradient(1100px 800px at 64% 48%, #1c2230 0%, transparent 72%),
+    linear-gradient(160deg,#141821,#0a0c10);
+  font-family:"Segoe UI Variable Display","Segoe UI",sans-serif; color:var(--fg);
+  display:flex; align-items:center; gap:52px; padding:0 92px;
+}
+.copy{width:520px;flex:none;display:flex;flex-direction:column;gap:30px}
+h1{font-size:64px;font-weight:700;letter-spacing:-1.6px;line-height:1.04}
+h1 em{display:block;font-style:normal;color:var(--acc)}
+.sub{font-size:25px;line-height:1.48;color:var(--mute)}
+
+/* ---------- jendela ---------- */
+.win{zoom:1.1;width:760px;flex:none;position:relative;background:var(--win);border:1px solid #3a3a3a;border-radius:8px;
+  font-family:"Segoe UI Variable Text","Segoe UI",sans-serif;font-size:14px;color:var(--text);
+  box-shadow:0 40px 90px rgb(0 0 0 / .6),0 12px 30px rgb(0 0 0 / .45)}
+.title{height:32px;display:flex;align-items:center;gap:10px;padding-left:12px;font-size:12px;background:var(--win);border-radius:8px 8px 0 0}
+.title img{width:16px;height:16px}
+.title span{flex:1}
+.title i{font-family:var(--icons);font-style:normal;font-size:10px;width:46px;text-align:center;color:#d6d6d6}
+.body{display:flex;height:520px}
+.side{width:180px;background:var(--side);padding:12px;display:flex;flex-direction:column;gap:4px}
+.item{height:40px;border-radius:6px;display:flex;align-items:center;padding-left:16px;position:relative}
+.item.on{background:var(--active)}
+.item.on::before{content:"";position:absolute;left:0;top:12px;width:3px;height:16px;border-radius:2px;background:var(--blue)}
+.main{flex:1;display:flex;flex-direction:column;min-width:0}
+.page{flex:1;padding:24px;display:flex;flex-direction:column;gap:8px}
+.sec{color:var(--dim);font-size:12px;font-weight:600;height:28px;display:flex;align-items:flex-end}
+.row{min-height:52px;border-radius:6px;background:var(--card);display:flex;align-items:center;gap:8px;padding:8px 12px 8px 16px}
+.row > .lb{flex:1}
+.note{font-size:12px;color:var(--dim);line-height:1.4}
+.foot{display:flex;align-items:center;gap:8px;padding:16px}
+.foot .st{flex:1;font-size:12px;color:var(--dim)}
+
+/* widget Fluent (std-widgets) */
+.btn{height:32px;padding:0 12px;border-radius:4px;background:#2d2d2d;border:1px solid var(--edge);border-bottom-color:rgb(255 255 255 / .04);display:flex;align-items:center}
+.btn.pri{background:var(--blue);color:#000;border-color:transparent}
+.field{height:32px;border-radius:4px;background:var(--field);border:1px solid var(--edge);border-bottom:1px solid #8b8b8b;
+  display:flex;align-items:center;padding:0 10px;position:relative;white-space:nowrap;overflow:hidden}
+.field.focus{border-bottom:2px solid var(--blue)}
+.combo{justify-content:space-between}
+.combo::after{content:"\E70D";font-family:var(--icons);font-size:10px;margin-left:10px;color:#cfcfcf}
+.combo.open{box-shadow:0 0 0 1px var(--blue)}
+.dots{letter-spacing:3px;font-size:12px}
+.caret{width:1px;height:16px;background:#fff;margin-left:2px}
+.check{width:20px;height:20px;border-radius:4px;background:var(--blue);display:flex;align-items:center;justify-content:center;color:#000;font-family:var(--icons);font-size:12px}
+.spin{width:120px;justify-content:space-between;padding-right:4px}
+.spin b{font-weight:400}
+.spin span{font-family:var(--icons);font-size:9px;color:#cfcfcf;display:flex;gap:10px;padding-right:6px}
+.ok{color:var(--blue)}
+.level{width:40px;height:8px;border-radius:4px;background:var(--active);overflow:hidden}
+.level i{display:block;width:62%;height:100%;background:var(--blue);border-radius:4px}
+.menu{position:absolute;z-index:5;background:#2c2c2c;border:1px solid #444;border-radius:8px;padding:4px;
+  box-shadow:0 16px 36px rgb(0 0 0 / .55)}
+.menu div{height:32px;display:flex;align-items:center;padding:0 12px;border-radius:4px;position:relative;white-space:nowrap}
+.menu div.on{background:#3a3a3a}
+.menu div.on::before{content:"";position:absolute;left:0;top:10px;width:3px;height:14px;border-radius:2px;background:var(--blue)}
+
+.scene{display:none}
+body[data-scene="hotkeys"] .s-hotkeys,
+body[data-scene="devices"] .s-devices,
+body[data-scene="audio"] .s-audio{display:flex}
+</style>
+
+<!-- ===================== hotkeys ===================== -->
+<div class="copy scene s-hotkeys">
+  <h1 data-en="One key per PC,<em>or all at once.</em>" data-id="Pilih siapa<em>yang dengar.</em>"></h1>
+  <p class="sub" data-en="Hold F9 to talk to every PC, or give each PC its own key. Let go and the mic closes." data-id="Tahan F9 buat ngomong ke semua PC, atau kasih tiap PC tombolnya sendiri. Lepas, mic langsung tertutup."></p>
+</div>
+<div class="win scene s-hotkeys" style="flex-direction:column">
+  <div class="title"><img src="zov-256.png" alt=""><span>Zov · Push to talk Intercom LAN</span><i>&#xE921;</i><i>&#xE922;</i><i>&#xE8BB;</i></div>
+  <div class="body">
+    <div class="side">
+      <div class="item" data-en="General" data-id="Umum"></div>
+      <div class="item" data-en="Devices" data-id="Perangkat"></div>
+      <div class="item on" data-en="Hotkeys" data-id="Tombol"></div>
+      <div class="item" data-en="Audio" data-id="Suara"></div>
+      <div class="item">Guard</div>
+      <div class="item">OBS</div>
+      <div class="item" data-en="Schedule" data-id="Jadwal"></div>
+      <div class="item" data-en="About" data-id="Tentang"></div>
+    </div>
+    <div class="main">
+      <div class="page">
+        <div class="sec" data-en="Talk hotkeys" data-id="Hotkey bicara"></div>
+        <div class="row"><span class="lb" data-en="All PCs" data-id="Semua PC"></span><div class="field combo open" style="width:140px">F9</div></div>
+        <div class="row"><span class="lb">PC-Dua</span><div class="field combo" style="width:140px">F2</div></div>
+        <div class="row"><span class="lb">PC-Kasir</span><div class="field combo" style="width:140px">F1</div></div>
+        <div class="row"><span class="lb" data-en="Take over keys" data-id="Ambil alih tombol"></span><div class="check">&#xE73E;</div></div>
+        <p class="note" data-en="Off: keys still reach other apps (one press = two actions)." data-id="Mati: tombol tetap sampai ke aplikasi lain (satu tekan = dua aksi)."></p>
+      </div>
+      <div class="foot"><span class="st"></span><div class="btn" data-en="Close" data-id="Tutup"></div><div class="btn pri" data-en="Save" data-id="Simpan"></div></div>
+    </div>
+  </div>
+  <div class="menu" style="right:12px;top:126px;width:140px">
+    <div>F8</div><div class="on">F9</div><div>F10</div>
+  </div>
+</div>
+
+<!-- ===================== devices ===================== -->
+<div class="copy scene s-devices">
+  <h1 data-en="Only your PCs<em>can hear you.</em>" data-id="Cuma PC lu<em>yang bisa dengar.</em>"></h1>
+  <p class="sub" data-en="Same password on every PC. Every packet is encrypted and stays on your local network, never the internet." data-id="Kata sandi sama di tiap PC. Tiap paket dienkripsi dan tetap di jaringan lokal, tidak pernah lewat internet."></p>
+</div>
+<div class="win scene s-devices" style="flex-direction:column">
+  <div class="title"><img src="zov-256.png" alt=""><span>Zov · Push to talk Intercom LAN</span><i>&#xE921;</i><i>&#xE922;</i><i>&#xE8BB;</i></div>
+  <div class="body">
+    <div class="side">
+      <div class="item" data-en="General" data-id="Umum"></div>
+      <div class="item on" data-en="Devices" data-id="Perangkat"></div>
+      <div class="item" data-en="Hotkeys" data-id="Tombol"></div>
+      <div class="item" data-en="Audio" data-id="Suara"></div>
+      <div class="item">Guard</div>
+      <div class="item">OBS</div>
+      <div class="item" data-en="Schedule" data-id="Jadwal"></div>
+      <div class="item" data-en="About" data-id="Tentang"></div>
+    </div>
+    <div class="main">
+      <div class="page">
+        <div class="sec" data-en="Password" data-id="Kata sandi"></div>
+        <div class="row"><span class="lb" data-en="New password" data-id="Kata sandi baru"></span><div class="field focus" style="width:280px"><span class="dots">●●●●●●●●●●●●●●●●●●●●</span><span class="caret"></span></div></div>
+        <p class="note" data-en="Leave empty to keep it. Use a long passphrase (4 or more words), the same on every PC." data-id="Kosong = tidak diubah. Pakai kalimat panjang (4 kata atau lebih), sama di semua PC."></p>
+        <div class="sec" data-en="Connected PCs" data-id="PC terhubung"></div>
+        <div class="row"><span class="lb" data-en="Connected: 2 PCs" data-id="Terhubung: 2 PC"></span></div>
+        <div class="row"><span class="lb">PC-Dua</span><span class="ok" data-en="connected" data-id="terhubung"></span></div>
+        <div class="row"><span class="lb">PC-Kasir</span><span class="ok" data-en="connected" data-id="terhubung"></span></div>
+        <p class="note" data-en="List as of when Settings opened. Connected = same LAN and same password." data-id="Daftar saat Settings dibuka. Terhubung = satu LAN dan kata sandi sama."></p>
+      </div>
+      <div class="foot"><span class="st"></span><div class="btn" data-en="Close" data-id="Tutup"></div><div class="btn pri" data-en="Save" data-id="Simpan"></div></div>
+    </div>
+  </div>
+</div>
+
+<!-- ===================== audio ===================== -->
+<div class="copy scene s-audio">
+  <h1 data-en="Your intercom,<em>never in the stream.</em>" data-id="Intercom aman,<em>stream bersih.</em>"></h1>
+  <p class="sub" data-en="Zov plays incoming voice to its own output device, and turns it down while you're live on speakers." data-id="Suara masuk diputar ke device output Zov sendiri, dan dikecilin otomatis pas lu live pakai speaker."></p>
+</div>
+<div class="win scene s-audio" style="flex-direction:column">
+  <div class="title"><img src="zov-256.png" alt=""><span>Zov · Push to talk Intercom LAN</span><i>&#xE921;</i><i>&#xE922;</i><i>&#xE8BB;</i></div>
+  <div class="body">
+    <div class="side">
+      <div class="item" data-en="General" data-id="Umum"></div>
+      <div class="item" data-en="Devices" data-id="Perangkat"></div>
+      <div class="item" data-en="Hotkeys" data-id="Tombol"></div>
+      <div class="item on" data-en="Audio" data-id="Suara"></div>
+      <div class="item">Guard</div>
+      <div class="item">OBS</div>
+      <div class="item" data-en="Schedule" data-id="Jadwal"></div>
+      <div class="item" data-en="About" data-id="Tentang"></div>
+    </div>
+    <div class="main">
+      <div class="page">
+        <div class="sec" data-en="Incoming volume" data-id="Volume suara masuk"></div>
+        <div class="row"><span class="lb" data-en="Normal volume" data-id="Volume normal"></span><div class="field spin"><b>100</b><span>&#xE70E;&#xE70D;</span></div></div>
+        <div class="row"><span class="lb" data-en="Low volume" data-id="Volume kecil"></span><div class="field spin"><b>30</b><span>&#xE70E;&#xE70D;</span></div></div>
+        <div class="sec" data-en="Microphone" data-id="Mic"></div>
+        <div class="row"><span class="lb" data-en="Choose mic" data-id="Pilih mic"></span><div class="level"><i></i></div><div class="btn" data-en="Hold to test" data-id="Tahan buat tes"></div><div class="field combo" style="width:200px" data-en="Windows default" data-id="Default Windows"></div></div>
+        <div class="sec">Output</div>
+        <div class="row"><span class="lb" data-en="Intercom output" data-id="Output intercom"></span><div class="btn" data-en="Test output" data-id="Tes output"></div><div class="field combo open" style="width:200px">Zov (Elgato Virtual A…</div></div>
+      </div>
+      <div class="foot"><span class="st"></span><div class="btn" data-en="Close" data-id="Tutup"></div><div class="btn pri" data-en="Save" data-id="Simpan"></div></div>
+    </div>
+  </div>
+  <div class="menu" style="right:24px;top:388px;width:250px">
+    <div>Speakers (Realtek Audio)</div>
+    <div>Headphones (Arctis Nova)</div>
+    <div class="on">Zov (Elgato Virtual Audio)</div>
+  </div>
+</div>
+
+<script>
+const [scene, lang] = (location.hash.slice(1) || 'hotkeys-en').split('-');
+document.body.dataset.scene = scene;
+document.querySelectorAll('[data-en]').forEach(e => e.innerHTML = e.dataset[lang === 'id' ? 'id' : 'en']);
+</script>
