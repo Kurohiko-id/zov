@@ -1,0 +1,515 @@
+// Jendela settings Zov (proses `zov settings`).
+import { Button, CheckBox, ComboBox, LineEdit, ScrollView, SpinBox, Palette as StdPalette } from "std-widgets.slint";
+
+global Palette {
+    out property <color> window-bg: #202020;
+    out property <color> sidebar-bg: #1b1b1b;
+    out property <color> card-bg: #2b2b2b;
+    out property <color> item-active: #333333;
+    out property <color> item-hover: #2a2a2a;
+    out property <color> text: #ffffff;
+    out property <color> text-dim: #9d9d9d;
+    out property <color> accent: #60cdff;
+    out property <color> error: #ff6b6b;
+}
+
+/// Semua teks jendela; diisi dari Rust (`apply_strings` di src/settings.rs) lewat `i18n::t`.
+export global Strings {
+    in property <string> tab-general;
+    in property <string> tab-password;
+    in property <string> tab-hotkeys;
+    in property <string> tab-audio;
+    in property <string> tab-guard;
+    in property <string> tab-obs;
+    in property <string> pc-name;
+    in property <string> autostart;
+    in property <string> admin;
+    in property <string> admin-note;
+    in property <string> widget-label;
+    in property <string> widget-note;
+    in property <string> language;
+    in property <string> version;
+    in property <string> update-label;
+    in property <string> update-check;
+    in property <string> update-install;
+    in property <string> update-open;
+    in property <string> support-title;
+    in property <string> support-site;
+    in property <string> help-title;
+    in property <string> report-issue;
+    in property <string> log-label;
+    in property <string> log-open;
+    in property <string> help-note;
+    in property <string> support-kofi;
+    in property <string> support-saweria;
+    in property <string> support-topup;
+    in property <string> new-password;
+    in property <string> password-note;
+    in property <string> hotkeys-title;
+    in property <string> grab-keys;
+    in property <string> grab-note;
+    in property <string> volume-title;
+    in property <string> volume-normal;
+    in property <string> volume-low;
+    in property <string> mic-title;
+    in property <string> mic-pick;
+    in property <string> mic-hold;
+    in property <string> output-title;
+    in property <string> output-pick;
+    in property <string> output-test;
+    in property <string> guard-notif;
+    in property <string> guard-note;
+    in property <string> tab-schedule;
+    in property <string> tab-about;
+    in property <string> peers-title;
+    in property <string> peer-connected;
+    in property <string> peers-note;
+    in property <string> password-title;
+    in property <string> sched-use;
+    in property <string> sched-hours;
+    in property <string> sched-days;
+    in property <string> sched-note;
+    in property <[string]> day-names;
+    in property <string> obs-title;
+    in property <string> obs-port;
+    in property <string> obs-password;
+    in property <string> obs-undo;
+    in property <string> obs-remove;
+    in property <string> obs-remove-note;
+    in property <string> obs-keep-note;
+    in property <string> close;
+    in property <string> save;
+}
+
+export struct HotkeyRow { name: string, key: int }
+
+component SectionTitle inherits Text {
+    color: Palette.text-dim;
+    font-size: 12px;
+    font-weight: 600;
+    min-height: 28px;
+    vertical-alignment: bottom;
+}
+
+component Row inherits Rectangle {
+    in property <string> label;
+    min-height: 52px;
+    border-radius: 6px;
+    background: Palette.card-bg;
+    HorizontalLayout {
+        padding-left: 16px;
+        padding-right: 12px;
+        padding-top: 8px;
+        padding-bottom: 8px;
+        spacing: 12px;
+        Text {
+            text: root.label;
+            color: Palette.text;
+            vertical-alignment: center;
+            horizontal-stretch: 1;
+        }
+        HorizontalLayout {
+            alignment: end;
+            spacing: 8px;
+            @children
+        }
+    }
+}
+
+component Note inherits Text {
+    wrap: word-wrap;
+    font-size: 12px;
+    color: Palette.text-dim;
+}
+
+component SideItem inherits Rectangle {
+    in property <string> label;
+    in property <bool> active;
+    callback clicked;
+    height: 40px;
+    border-radius: 6px;
+    background: active ? Palette.item-active : ta.has-hover ? Palette.item-hover : transparent;
+    Rectangle {
+        x: 0px;
+        width: 3px;
+        height: 16px;
+        border-radius: 2px;
+        background: Palette.accent;
+        visible: root.active;
+    }
+    Text {
+        x: 16px;
+        text: root.label;
+        color: Palette.text;
+        font-size: 14px;
+        vertical-alignment: center;
+    }
+    ta := TouchArea {
+        clicked => { root.clicked(); }
+    }
+}
+
+export component SettingsWindow inherits Window {
+    icon: @image-url("../assets/zov-256.png");
+    in-out property <int> tab: 0;
+    // Umum
+    in-out property <string> pc-name;
+    in-out property <bool> autostart;
+    // Mode administrator: `admin-enabled` false = nonaktif (alasan di `admin-status`) atau menunggu UAC.
+    in-out property <bool> admin;
+    in property <bool> admin-enabled;
+    in property <string> admin-status;
+    callback admin-toggled(bool);
+    in property <string> version;
+    // Update: status dari Rust; mode aksi 0 = tidak ada, 1 = pasang, 2 = buka halaman rilis.
+    in property <string> update-status;
+    in property <bool> update-busy;
+    in property <int> update-mode;
+    callback update-check();
+    callback update-install();
+    callback update-open();
+    in property <[string]> widgets;
+    in property <[string]> langs;
+    in-out property <int> lang-index;
+    in-out property <int> widget-index;
+    callback autostart-toggled(bool);
+    // Kunci: tidak pernah diisi dari config; hanya ketikan user.
+    in-out property <string> pass;
+    in property <[string]> peers;
+    in property <string> peers-status;
+    // Tombol
+    in property <[HotkeyRow]> hotkeys;
+    in property <[string]> key-names;
+    callback hotkey-picked(int, int);
+    // Suara
+    in-out property <int> vol-normal: 100;
+    in-out property <int> vol-low: 30;
+    in property <[string]> outputs;
+    in-out property <int> output-index;
+    in property <[string]> mics;
+    in-out property <int> mic-index;
+    in property <float> mic-level;
+    callback mic-test(bool);
+    callback output-test();
+    // Guard
+    in-out property <bool> guard-notif: true;
+    in-out property <bool> grab-keys: true;
+    // OBS
+    in-out property <bool> sched-on;
+    in-out property <string> sched-start;
+    in-out property <string> sched-end;
+    in property <[bool]> sched-days;
+    callback day-toggled(int, bool);
+
+    in-out property <string> obs-port;
+    in-out property <string> obs-pass;
+    in-out property <bool> obs-clear;
+    // Bawah
+    in property <string> error;
+    // Hasil Simpan/mode admin yang berhasil; tampil kalau `error` kosong.
+    in property <string> status;
+    // Sebentar setelah Simpan: inti baru belum siap menerima sinyal jalan ulang.
+    in property <bool> save-busy;
+    callback save();
+    callback cancel();
+    /// Buka tautan dukungan ke-n (`LINKS` di src/settings.rs).
+    callback open-link(int);
+    callback report-issue();
+    callback open-log();
+
+    init => { StdPalette.color-scheme = ColorScheme.dark; }
+    title: "Zov · Push to talk Intercom LAN";
+    preferred-width: 760px;
+    preferred-height: 520px;
+    min-width: 760px;
+    max-width: 760px;
+    min-height: 520px;
+    max-height: 520px;
+    background: Palette.window-bg;
+    default-font-size: 14px;
+
+    HorizontalLayout {
+        Rectangle {
+            width: 180px;
+            background: Palette.sidebar-bg;
+            VerticalLayout {
+                padding: 12px;
+                spacing: 4px;
+                alignment: start;
+                SideItem { label: Strings.tab-general; active: root.tab == 0; clicked => { root.tab = 0; } }
+                SideItem { label: Strings.tab-password; active: root.tab == 1; clicked => { root.tab = 1; } }
+                SideItem { label: Strings.tab-hotkeys; active: root.tab == 2; clicked => { root.tab = 2; } }
+                SideItem { label: Strings.tab-audio; active: root.tab == 3; clicked => { root.tab = 3; } }
+                SideItem { label: Strings.tab-guard; active: root.tab == 4; clicked => { root.tab = 4; } }
+                SideItem { label: Strings.tab-obs; active: root.tab == 5; clicked => { root.tab = 5; } }
+                SideItem { label: Strings.tab-schedule; active: root.tab == 6; clicked => { root.tab = 6; } }
+                SideItem { label: Strings.tab-about; active: root.tab == 7; clicked => { root.tab = 7; } }
+            }
+        }
+        VerticalLayout {
+            Rectangle {
+                vertical-stretch: 1;
+                if root.tab == 0: ScrollView {
+                    VerticalLayout {
+                        padding: 24px;
+                        spacing: 8px;
+                        alignment: start;
+                        SectionTitle { text: Strings.tab-general; }
+                        Row {
+                            label: Strings.pc-name;
+                            LineEdit { width: 240px; text <=> root.pc-name; }
+                        }
+                        Row {
+                            label: Strings.autostart;
+                            CheckBox { checked <=> root.autostart; toggled => { root.autostart-toggled(self.checked); } }
+                        }
+                        Row {
+                            label: Strings.admin;
+                            CheckBox { checked <=> root.admin; enabled: root.admin-enabled; toggled => { root.admin-toggled(self.checked); } }
+                        }
+                        Note { text: Strings.admin-note; }
+                        if root.admin-status != "": Note { text: root.admin-status; color: Palette.accent; }
+                        Row {
+                            label: Strings.widget-label;
+                            ComboBox {
+                                width: 240px;
+                                model: root.widgets;
+                                current-index <=> root.widget-index;
+                            }
+                        }
+                        Note { text: Strings.widget-note; }
+                        Row {
+                            label: Strings.language;
+                            ComboBox {
+                                width: 240px;
+                                model: root.langs;
+                                current-index <=> root.lang-index;
+                            }
+                        }
+                    }
+                }
+                if root.tab == 1: ScrollView {
+                    VerticalLayout {
+                        padding: 24px;
+                        spacing: 8px;
+                        alignment: start;
+                        SectionTitle { text: Strings.password-title; }
+                        Row {
+                            label: Strings.new-password;
+                            LineEdit { width: 280px; input-type: InputType.password; text <=> root.pass; }
+                        }
+                        Note { text: Strings.password-note; }
+                        SectionTitle { text: Strings.peers-title; }
+                        Row {
+                            label: root.peers-status;
+                        }
+                        for p in root.peers: Row {
+                            label: p;
+                            Text { text: Strings.peer-connected; color: Palette.accent; vertical-alignment: center; }
+                        }
+                        Note { text: Strings.peers-note; }
+                    }
+                }
+                if root.tab == 2: ScrollView {
+                    VerticalLayout {
+                        padding: 24px;
+                        spacing: 8px;
+                        alignment: start;
+                        SectionTitle { text: Strings.hotkeys-title; }
+                        for r[i] in root.hotkeys: Row {
+                            label: r.name;
+                            ComboBox {
+                                width: 140px;
+                                model: root.key-names;
+                                current-index: r.key;
+                                selected => { root.hotkey-picked(i, self.current-index); }
+                            }
+                        }
+                        Row {
+                            label: Strings.grab-keys;
+                            CheckBox { checked <=> root.grab-keys; }
+                        }
+                        Note { text: Strings.grab-note; }
+                    }
+                }
+                if root.tab == 3: ScrollView {
+                    VerticalLayout {
+                        padding: 24px;
+                        spacing: 8px;
+                        alignment: start;
+                        SectionTitle { text: Strings.volume-title; }
+                        Row {
+                            label: Strings.volume-normal;
+                            SpinBox { width: 120px; minimum: 0; maximum: 100; value <=> root.vol-normal; }
+                        }
+                        Row {
+                            label: Strings.volume-low;
+                            SpinBox { width: 120px; minimum: 0; maximum: 100; value <=> root.vol-low; }
+                        }
+                        SectionTitle { text: Strings.mic-title; }
+                        Row {
+                            label: Strings.mic-pick;
+                            Rectangle {
+                                width: 40px;
+                                height: 8px;
+                                y: (parent.height - self.height) / 2;
+                                border-radius: 4px;
+                                background: Palette.item-active;
+                                Rectangle {
+                                    x: 0px;
+                                    width: parent.width * clamp(root.mic-level, 0, 1);
+                                    border-radius: 4px;
+                                    background: Palette.accent;
+                                }
+                            }
+                            Button {
+                                text: Strings.mic-hold;
+                                changed pressed => { root.mic-test(self.pressed); }
+                            }
+                            ComboBox {
+                                width: 200px;
+                                model: root.mics;
+                                current-index <=> root.mic-index;
+                            }
+                        }
+                        SectionTitle { text: Strings.output-title; }
+                        Row {
+                            label: Strings.output-pick;
+                            Button {
+                                text: Strings.output-test;
+                                clicked => { root.output-test(); }
+                            }
+                            ComboBox {
+                                width: 200px;
+                                model: root.outputs;
+                                current-index <=> root.output-index;
+                            }
+                        }
+                    }
+                }
+                if root.tab == 4: ScrollView {
+                    VerticalLayout {
+                        padding: 24px;
+                        spacing: 8px;
+                        alignment: start;
+                        SectionTitle { text: Strings.tab-guard; }
+                        Row {
+                            label: Strings.guard-notif;
+                            CheckBox { checked <=> root.guard-notif; }
+                        }
+                        Note { text: Strings.guard-note; }
+                    }
+                }
+                if root.tab == 5: ScrollView {
+                    VerticalLayout {
+                        padding: 24px;
+                        spacing: 8px;
+                        alignment: start;
+                        SectionTitle { text: Strings.obs-title; }
+                        Row {
+                            label: Strings.obs-port;
+                            LineEdit { width: 120px; input-type: InputType.number; text <=> root.obs-port; }
+                        }
+                        Row {
+                            label: Strings.obs-password;
+                            LineEdit { width: 220px; input-type: InputType.password; text <=> root.obs-pass; enabled: !root.obs-clear; }
+                            Button {
+                                text: root.obs-clear ? Strings.obs-undo : Strings.obs-remove;
+                                clicked => { root.obs-clear = !root.obs-clear; root.obs-pass = ""; }
+                            }
+                        }
+                        Note { text: root.obs-clear ? Strings.obs-remove-note : Strings.obs-keep-note; }
+                    }
+                }
+                if root.tab == 6: ScrollView {
+                    VerticalLayout {
+                        padding: 24px;
+                        spacing: 8px;
+                        alignment: start;
+                        SectionTitle { text: Strings.tab-schedule; }
+                        Row {
+                            label: Strings.sched-use;
+                            CheckBox { checked <=> root.sched-on; }
+                        }
+                        Row {
+                            label: Strings.sched-hours;
+                            LineEdit { width: 72px; enabled: root.sched-on; text <=> root.sched-start; }
+                            Text { text: "-"; color: Palette.text-dim; vertical-alignment: center; }
+                            LineEdit { width: 72px; enabled: root.sched-on; text <=> root.sched-end; }
+                        }
+                        Row {
+                            label: Strings.sched-days;
+                            for name[i] in Strings.day-names: CheckBox {
+                                text: name;
+                                enabled: root.sched-on;
+                                checked: root.sched-days[i];
+                                toggled => { root.day-toggled(i, self.checked); }
+                            }
+                        }
+                        Note { text: Strings.sched-note; }
+                    }
+                }
+                if root.tab == 7: ScrollView {
+                    VerticalLayout {
+                        padding: 24px;
+                        spacing: 8px;
+                        alignment: start;
+                        SectionTitle { text: Strings.tab-about; }
+                        Row {
+                            label: Strings.version;
+                            Text { text: root.version; color: Palette.text-dim; vertical-alignment: center; }
+                        }
+                        Row {
+                            label: Strings.update-label;
+                            Text { text: root.update-status; color: Palette.text-dim; vertical-alignment: center; }
+                            Button { text: Strings.update-check; enabled: !root.update-busy; clicked => { root.update-check(); } }
+                            if root.update-mode == 1: Button { text: Strings.update-install; primary: true; enabled: !root.update-busy; clicked => { root.update-install(); } }
+                            if root.update-mode == 2: Button { text: Strings.update-open; clicked => { root.update-open(); } }
+                        }
+                        SectionTitle { text: Strings.support-title; }
+                        Row {
+                            label: Strings.support-site;
+                            Button { text: "kurohiko.id"; clicked => { root.open-link(3); } }
+                        }
+                        Row {
+                            label: Strings.support-kofi;
+                            Button { text: "Ko-fi"; clicked => { root.open-link(0); } }
+                        }
+                        Row {
+                            label: Strings.support-saweria;
+                            Button { text: "Saweria"; clicked => { root.open-link(1); } }
+                        }
+                        Row {
+                            label: Strings.support-topup;
+                            Button { text: "KurohikoTopUp.com"; clicked => { root.open-link(2); } }
+                        }
+                        SectionTitle { text: Strings.help-title; }
+                        Row {
+                            label: Strings.report-issue;
+                            Button { text: "GitHub"; clicked => { root.report-issue(); } }
+                        }
+                        Row {
+                            label: Strings.log-label;
+                            Button { text: Strings.log-open; clicked => { root.open-log(); } }
+                        }
+                        Note { text: Strings.help-note; }
+                    }
+                }
+            }
+            HorizontalLayout {
+                padding: 16px;
+                spacing: 8px;
+                Text {
+                    text: root.error != "" ? root.error : root.status;
+                    color: root.error != "" ? Palette.error : Palette.text-dim;
+                    font-size: 12px;
+                    wrap: word-wrap;
+                    vertical-alignment: center;
+                    horizontal-stretch: 1;
+                }
+                Button { text: Strings.close; clicked => { root.cancel(); } }
+                Button { text: Strings.save; primary: true; enabled: !root.save-busy; clicked => { root.save(); } }
+            }
+        }
+    }
+}

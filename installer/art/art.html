@@ -1,0 +1,40 @@
+<!-- Gambar installer. Dirender ke PNG oleh installer/art/render.sh (Chrome headless, latar transparan).
+     #side  : panel samping wizard, 164x314 logis
+     #small : logo kanan atas di halaman dalam, 55x55 logis
+     #support-id/en, #kofi-id/en, #topup-id/en : tombol halaman Finish, 440x58 logis -->
+<style>
+:root{--accent:#FF5A3C;--ink:#0E0F12}
+*{box-sizing:border-box;margin:0}
+html,body{background:transparent;overflow:hidden;font-family:"Segoe UI Variable Text","Segoe UI",sans-serif}
+.v{display:none}
+#side{width:164px;height:314px;background:radial-gradient(160px 190px at 50% 45%,#4a1f14 0%,transparent 75%),var(--ink);color:#ECEDEF;
+ flex-direction:column;align-items:center;justify-content:center;gap:12px}
+#side svg{width:72px;height:72px}
+#side b{font-size:17px;font-weight:700;letter-spacing:-.3px}
+#side span{font-size:12px;color:#B8BDC6;text-align:center;max-width:130px;line-height:1.35}
+#small{width:55px;height:55px;align-items:center;justify-content:center}
+#small svg{width:46px;height:46px}
+.btn{width:440px;height:58px;border-radius:8px;align-items:center;gap:14px;padding:0 18px;font-size:15px;font-weight:600;color:#fff}
+.btn small{display:block;font-weight:400;font-size:12.5px;opacity:.85}
+.btn .go{margin-left:auto;font-size:14px}
+.btn svg{width:22px;height:22px;flex:none}
+.ic{font-family:"Segoe Fluent Icons","Segoe MDL2 Assets";font-size:20px}
+.support{background:var(--accent)}
+.kofi{background:#1B8FC4}
+.topup{background:#16171b}
+</style>
+<svg width="0" height="0" style="position:absolute"><defs>
+<symbol id="mk" viewBox="0 0 256 256"><rect width="256" height="256" rx="56" fill="#FF5A3C"/><g transform="translate(40 40) scale(0.6875)" fill="#fff"><path d="M60 64H196L60 192H196" fill="none" stroke="#fff" stroke-width="30" stroke-linecap="round" stroke-linejoin="round"/><circle cx="60" cy="64" r="30"/><circle cx="196" cy="192" r="30"/></g></symbol>
+<symbol id="cup" viewBox="0 0 24 24"><path fill="none" stroke="#fff" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" d="M4 9h12v6a5 5 0 0 1-5 5H9a5 5 0 0 1-5-5V9zM16 10h2a2.5 2.5 0 0 1 0 5h-2M7 3v2M10 3v2M13 3v2"/></symbol>
+</defs></svg>
+<div id="side" class="v"><svg><use href="#mk"/></svg><b>Zov</b><span>LAN push-to-talk intercom</span></div>
+<div id="small" class="v"><svg><use href="#mk"/></svg></div>
+
+<div id="support-en" class="v btn support"><span class="ic">&#xEB51;</span><div>Support the developer<small>at kurohiko.id</small></div><span class="go">Open →</span></div>
+<div id="kofi-en" class="v btn kofi"><svg><use href="#cup"/></svg><div>Buy me a coffee<small>on Ko-fi</small></div><span class="go">Open →</span></div>
+<div id="topup-en" class="v btn topup"><span class="ic">&#xE7FC;</span><div>Top up your games<small>at KurohikoTopUp.com</small></div><span class="go">Open →</span></div>
+
+<div id="support-id" class="v btn support"><span class="ic">&#xEB51;</span><div>Dukung developer<small>di kurohiko.id</small></div><span class="go">Buka →</span></div>
+<div id="kofi-id" class="v btn kofi"><svg><use href="#cup"/></svg><div>Traktir kopi<small>di Ko-fi</small></div><span class="go">Buka →</span></div>
+<div id="topup-id" class="v btn topup"><span class="ic">&#xE7FC;</span><div>Top up game kamu<small>di KurohikoTopUp.com</small></div><span class="go">Buka →</span></div>
+<script>document.getElementById(location.hash.slice(1)).style.display='flex'</script>

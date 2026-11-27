@@ -1,0 +1,88 @@
+<!-- Banner README dan social preview Zov. Dirender ke PNG oleh assets/render-banner.sh (Chrome headless).
+     #en / #id          : banner README 1600x640
+     #social-en / -id   : social preview GitHub 1280x640 -->
+<style>
+:root{--acc:#FF5A3C;--rx:#3CDC78;--ink:#0E0F12;--fg:#ECEDEF;--mute:#9AA0AA}
+*{box-sizing:border-box;margin:0}
+html,body{width:1600px;height:640px;overflow:hidden}
+body{background:radial-gradient(900px 520px at 76% 42%,#2b1610 0%,transparent 70%),var(--ink);
+ font-family:"Segoe UI Variable Display","Segoe UI",sans-serif;color:var(--fg);display:flex;align-items:center;gap:64px;padding:0 80px}
+.left{width:540px;display:flex;flex-direction:column;gap:26px;flex:none}
+.mark{width:112px;height:112px}
+h1{font-size:64px;font-weight:700;letter-spacing:-1.5px;line-height:1}
+.tag{font-size:40px;font-weight:600;line-height:1.18;letter-spacing:-.4px}
+.tag b{color:var(--acc);font-weight:700}
+.sub{font-size:21px;color:var(--mute);line-height:1.5}
+.stage{position:relative;width:880px;height:520px;flex:none}
+.screen{position:absolute;border-radius:14px;overflow:hidden;box-shadow:0 30px 80px rgba(0,0,0,.55)}
+.screen svg.scene{position:absolute;inset:0;width:100%;height:100%}
+.main{left:0;bottom:0;width:780px;height:470px;background:linear-gradient(180deg,#1b2340 0%,#33305a 45%,#6e4a4a 76%,#271c22 100%)}
+.live{position:absolute;left:26px;top:24px;display:flex;align-items:center;gap:8px;background:rgba(0,0,0,.45);
+ padding:6px 12px;border-radius:6px;font-size:15px;font-weight:700;letter-spacing:1px}
+.live i{width:9px;height:9px;border-radius:50%;background:#ff3b3b}
+.live .who{font-weight:400;letter-spacing:0;color:#cfd2d8;margin-left:8px;padding-left:10px;border-left:1px solid rgba(255,255,255,.18)}
+.pcname{position:absolute;right:24px;top:24px;font-size:14px;color:#cfd2d8;background:rgba(0,0,0,.4);padding:6px 12px;border-radius:6px}
+.bar{position:absolute;left:0;right:0;bottom:0;height:46px;background:rgba(12,13,16,.9);
+ display:flex;align-items:center;justify-content:flex-end;gap:14px;padding:0 20px;font-size:14px;color:#cfd2d8}
+.bar .dot{width:16px;height:16px;border-radius:4px;background:#3a3d44}
+.bar .time{text-align:right;line-height:1.25;font-variant-numeric:tabular-nums}
+.w{display:flex;align-items:center;height:34px;border-radius:6px;font-size:14px}
+.w .ic{font-family:"Segoe Fluent Icons","Segoe MDL2 Assets";font-size:16px;width:34px;text-align:center}
+.w .lb{padding-right:10px;color:#fff}
+.w .ch{font-family:"Segoe Fluent Icons","Segoe MDL2 Assets";font-size:10px;width:24px;color:#fff;border-left:1px solid rgba(255,255,255,.12);height:100%;display:flex;align-items:center;justify-content:center}
+.w.tx{background:rgba(255,90,60,.16);box-shadow:0 0 0 1.5px rgba(255,90,60,.9),0 0 24px 4px rgba(255,90,60,.45)}
+.w.tx .ic{color:var(--acc)}
+.w.rx{background:rgba(60,220,120,.14);box-shadow:0 0 0 1.5px rgba(60,220,120,.85),0 0 22px 4px rgba(60,220,120,.4)}
+.w.rx .ic{color:var(--rx)}
+.key{position:absolute;left:36px;bottom:76px;display:flex;align-items:center;gap:12px;font-size:16px;color:#e6e7ea}
+.key kbd{font-family:inherit;font-weight:700;font-size:18px;min-width:56px;height:46px;display:flex;align-items:center;justify-content:center;
+ border-radius:9px;background:#24262c;border:1.5px solid var(--acc);border-bottom-width:4px;color:#fff;box-shadow:0 0 22px 2px rgba(255,90,60,.35)}
+.second{right:0;top:0;width:360px;height:236px;background:linear-gradient(180deg,#14261f 0%,#1f3a32 55%,#18221f 100%);
+ border:1px solid rgba(60,220,120,.35)}
+.second .pcname{top:16px;right:16px;font-size:13px}
+.second .bar{height:42px;padding:0 14px}
+.waves{position:absolute;left:28px;top:62px;display:flex;align-items:center;gap:6px;height:48px}
+.waves span{width:7px;border-radius:4px;background:var(--rx);opacity:.9}
+.hear{position:absolute;left:28px;top:122px;font-size:15px;color:#d8f5e4}
+body.social{width:1280px;height:640px;gap:28px;padding:0 52px}
+body.social .left{width:420px;gap:20px}
+body.social .mark{width:88px;height:88px}
+body.social .tag{font-size:31px}
+body.social .sub{font-size:18px}
+body.social .stage{zoom:.82}
+</style>
+<div class="left">
+  <svg class="mark" viewBox="0 0 256 256"><path d="M60 64H196L60 192H196" fill="none" stroke="#FF5A3C" stroke-width="30" stroke-linecap="round" stroke-linejoin="round"/><circle cx="60" cy="64" r="30" fill="#FF5A3C"/><circle cx="196" cy="192" r="30" fill="#FF5A3C"/></svg>
+  <h1 id="name" hidden>Zov</h1>
+  <div class="tag" data-en="Talk to the <b>next room</b> with one&nbsp;key." data-id="Ngobrol ke <b>ruang sebelah</b> cukup satu&nbsp;tombol."></div>
+  <div class="sub" data-en="Push-to-talk intercom between your PCs on the same network. Locked, LAN only, and never in your stream." data-id="Intercom tahan-untuk-ngomong antar PC di satu jaringan. Terkunci, hanya LAN, dan tidak pernah masuk stream."></div>
+</div>
+<div class="stage">
+  <div class="screen main">
+    <svg class="scene" viewBox="0 0 780 470" preserveAspectRatio="none">
+      <circle cx="560" cy="235" r="66" fill="#f0a36b" opacity=".5"/>
+      <path d="M0 310 L110 245 L210 292 L330 205 L440 282 L550 225 L660 284 L780 236 L780 470 L0 470Z" fill="#2a2340"/>
+      <path d="M0 360 L140 312 L275 350 L395 302 L520 360 L640 322 L780 356 L780 470 L0 470Z" fill="#1b1626"/>
+    </svg>
+    <div class="live"><i></i>LIVE<span class="who">PC-Studio</span></div>
+    <div class="key"><kbd>F9</kbd><span data-en="held" data-id="ditahan"></span></div>
+    <div class="bar">
+      <div class="w tx"><span class="ic">&#xE720;</span><span class="lb">PC-Dua</span><span class="ch">&#xE70D;</span></div>
+      <span class="dot"></span><span class="dot"></span>
+      <div class="time">21:37<br>27/11/2026</div>
+    </div>
+  </div>
+  <div class="screen second">
+    <div class="pcname">PC-Dua</div>
+    <div class="waves"><span style="height:14px"></span><span style="height:30px"></span><span style="height:46px"></span><span style="height:26px"></span><span style="height:38px"></span><span style="height:18px"></span><span style="height:32px"></span><span style="height:12px"></span></div>
+    <div class="hear" data-en="PC-Studio is talking" data-id="PC-Studio sedang bicara"></div>
+    <div class="bar">
+      <div class="w rx"><span class="ic">&#xE720;</span><span class="lb">PC-Studio</span><span class="ch">&#xE70D;</span></div>
+    </div>
+  </div>
+</div>
+<script>
+const h=location.hash, lang=h.endsWith('id')?'id':'en';
+document.querySelectorAll('[data-en]').forEach(e=>e.innerHTML=e.dataset[lang]);
+if(h.includes('social')){document.body.className='social';document.getElementById('name').hidden=false}
+</script>
