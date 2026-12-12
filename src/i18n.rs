@@ -275,6 +275,7 @@ keys! {
     TabAbout => "Tentang", "About";
     PeersTitle => "PC terhubung", "Connected PCs";
     PeersNone => "Belum ada PC lain terhubung", "No other PC connected yet";
+    PeersOne => "Terhubung: 1 PC", "Connected: 1 PC";
     PeersCount => "Terhubung: {} PC", "Connected: {} PCs";
     PeerConnected => "terhubung", "connected";
     PeersNote => "Daftar saat Settings dibuka. Terhubung = satu LAN dan kata sandi sama.", "List as of when Settings opened. Connected = same LAN and same password.";

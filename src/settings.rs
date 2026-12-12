@@ -1224,6 +1224,8 @@ const LINKS: [&str; 4] = [
 fn peers_status(n: usize, l: Lang) -> String {
     if n == 0 {
         t(l, Key::PeersNone).to_string()
+    } else if n == 1 {
+        t(l, Key::PeersOne).to_string()
     } else {
         fill(t(l, Key::PeersCount), &[&n.to_string()])
     }
@@ -1333,6 +1335,8 @@ mod tests {
     fn status_pc_terhubung() {
         assert_eq!(peers_status(0, Lang::Id), "Belum ada PC lain terhubung");
         assert_eq!(peers_status(2, Lang::En), "Connected: 2 PCs");
+        assert_eq!(peers_status(1, Lang::En), "Connected: 1 PC");
+        assert_eq!(peers_status(1, Lang::Id), "Terhubung: 1 PC");
     }
 
     #[test]
